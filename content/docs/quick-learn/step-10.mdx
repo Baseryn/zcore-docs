@@ -19,8 +19,13 @@ Testing architectural layers can be tricky. ZCore provides `ZTestClient`, which 
     # test_tasks.py
     import pytest
     import uuid
-    from zcore.testing import ZTestClient
+    from zcore.testing import ZTestClient, setup_test_database
     from main import app
+
+    @pytest.fixture(scope="session", autouse=True)
+    def prepare_test_database():
+        # Create tables on DATABASE_TEST_URL (isolated from your main DATABASE_URL)
+        setup_test_database()
 
     @pytest.mark.asyncio
     async def test_create_task_masks_assignee():
@@ -72,6 +77,7 @@ Testing architectural layers can be tricky. ZCore provides `ZTestClient`, which 
 
     <Callout type="success" emoji="🧪">
       **Automated Test Isolation:**
+      * **TestDatabaseSandbox:** Automatically switches `db_manager` to `DATABASE_TEST_URL` (defaulting to `zcore_test.db`) and prevents test executions from touching your primary `DATABASE_URL` database.
       * **DatabaseRollback:** The test inserted a task, but because `ZTestClient` uses a savepoint transaction (`create_savepoint`), the database is rolled back to a clean state after the test. No cleanup needed.
       * **UserContext:** The `mock_user_id`, `scopes`, and `restricted_fields` were automatically injected into `ZContext` for the duration of the request.
       * **EventDispatcherSandbox:** Automatically snapshots and restores event subscribers so test events never leak across test cases.
@@ -81,7 +87,7 @@ Testing architectural layers can be tricky. ZCore provides `ZTestClient`, which 
     </Callout>
 
     <Callout type="info" emoji="💡">
-      **Tip for Test Sessions:** Use `setup_test_database()` in a pytest session fixture to recreate clean tables before executing your test suite without writing boilerplate asyncio loop runners.
+      **Tip for Multi-File Suites:** For larger test suites, move the `setup_test_database()` session fixture into a shared `conftest.py` (after importing your models) so clean tables are recreated once per test session on `DATABASE_TEST_URL` without writing boilerplate asyncio loop runners.
     </Callout>
   </Step>
 </Steps>
