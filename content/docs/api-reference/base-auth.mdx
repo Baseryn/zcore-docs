@@ -94,6 +94,26 @@ async def fetch_user(self, identity: str) -> Any: ...
   }}
 />
 
+### `invalidate_cache`
+
+Evicts the cached authentication record for a specific user identity (`user:{identity}`).
+
+```python
+async def invalidate_cache(self, identity: Any) -> None: ...
+```
+
+<TypeTable
+  type={{
+    identity: {
+      type: 'Any',
+      description: 'The identity claim value associated with the cached user entry.',
+    },
+    returns: {
+      type: 'None',
+    }
+  }}
+/>
+
 ### `__call__`
 
 Executes the core request interception authentication workflow. Functions as a callable FastAPI dependency (`Depends(auth_instance)`).
@@ -130,11 +150,11 @@ async def __call__(
 <Callout type="info" emoji="🧩">
   **The `BaseAuth` Pipeline:**
   1. **Token Extraction:** Extracts the Bearer token via `OAuth2PasswordBearer(tokenUrl="token", auto_error=False)`.
-  2. **Token & Claims Verification:** If no token is provided and `auto_error=False`, it exits early returning `None`. Otherwise, decodes the token using `Security.decode_jwt()`, validating the signature, expiration, and asserting `type == token_type`.
-  3. **Cache-Aside Check:** Checks `BaseCache(prefix="auth")` for key `user:{identity}`. If a cache hit occurs, it deserializes directly into `user_schema`.
+  2. **Token & Claims Verification:** If no token is provided and `auto_error=False`, it exits early returning `None`. Otherwise, decodes the token using `Security.decode_jwt()`, validating signature, expiration, `type == token_type`, and ensuring `identity` is not `None` or `""` (allowing numeric ID `0` as a valid identity).
+  3. **Cache-Aside Check:** Checks `BaseCache(prefix="auth")` for key `user:{identity}`. If a cache hit occurs, it deserializes into `user_schema` and still enforces `is_active == True`.
   4. **Database Resolution:** If a cache miss occurs, invokes `await self.fetch_user(identity)`, asserts `is_active == True`, validates with `user_schema.model_validate(db_user)`, and populates the cache using the resolved `cache_ttl` (`settings.AUTH_CACHE_TTL`).
-  5. **Dynamic Context Population:**
+  5. **Dynamic Context Population:** Inspects both `model_fields` and Pydantic `@computed_field` entries (skipping reserved keys `action` and `_schema_pruned`):
      * `user.id` $\rightarrow$ `ctx.user_id`
-     * `user.all_restricted_fields` $\rightarrow$ `ctx.restricted_fields` (as an immutable `frozenset`)
+     * `user.all_restricted_fields` (field, `@computed_field`, or property) $\rightarrow$ `ctx.restricted_fields` (as an immutable `frozenset`), with fallback to `user.restricted_fields` when `all_restricted_fields` is not defined
      * All remaining fields (e.g., `scopes`, `roles`, `email`) $\rightarrow$ `ctx.set(field_name, value)`
 </Callout>

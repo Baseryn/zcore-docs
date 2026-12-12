@@ -51,13 +51,18 @@ async def background_scope(
 
 ### `@background_task`
 
-A function decorator that automatically wraps execution inside `background_scope()` and inspects parameter type annotations to auto-wire dependencies from the global IoC container.
+A function decorator that automatically wraps execution inside `background_scope(inherit_context=inherit_context, **custom_context)` and inspects parameter type annotations to auto-wire dependencies from the global IoC container. Supports both bare (`@background_task`) and parameterized (`@background_task(inherit_context=False, **custom_context)`) usage.
 
 ```python
 from collections.abc import Callable
 from typing import Any
 
-def background_task(func: Callable[..., Any]) -> Callable[..., Any]:
+def background_task(
+    func: Callable[..., Any] | None = None,
+    *,
+    inherit_context: bool = True,
+    **custom_context: Any,
+) -> Callable[..., Any]:
     ...
 ```
 
@@ -82,5 +87,5 @@ def background_task(func: Callable[..., Any]) -> Callable[..., Any]:
   1. Generating a fresh, independent UUID `scope_id`.
   2. Opening a dedicated, standalone `AsyncSession` from `db_manager.session()`.
   3. Registering the new session as a scoped instance in the IoC container.
-  4. Guaranteeing session commit/rollback and scope purging upon completion or failure.
+  4. Guaranteeing automatic session rollback on error, session closure, and scope purging upon completion or failure (without auto-committing; commits are handled explicitly or via `BaseService` / `UnitOfWork`).
 </Callout>

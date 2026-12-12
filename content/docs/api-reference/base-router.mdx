@@ -59,7 +59,22 @@ These attributes configure the scaffolded endpoints in your subclass:
     allowed_lookup_fields: {
       type: 'set[str] | None',
       default: 'None',
-      description: 'Explicit whitelist of filterable/sortable fields for lookup queries. If None, derived from lookup_schema.',
+      description: 'Explicit whitelist of filterable, sortable, and includable fields/paths for lookup queries. If None, derived from lookup_schema (including nested dot-paths), model primary keys, and partition_keys.',
+    },
+    lookup_use_projection: {
+      type: 'bool',
+      default: 'True',
+      description: 'Whether /lookup optimizes queries with load_only column projections derived from lookup_schema.',
+    },
+    partition_keys: {
+      type: 'set[str] | list[str] | tuple[str, ...] | None',
+      default: 'None',
+      description: 'Optional explicit partition column keys for partitioned models (combined with auto-detected PostgreSQL partition_by keys).',
+    },
+    primary_pk: {
+      type: 'str | None',
+      default: 'None',
+      description: 'Optional explicit primary identifier column key for single-segment routes on composite primary key models.',
     },
     max_lookup_size: {
       type: 'int | None',
@@ -76,14 +91,29 @@ These attributes configure the scaffolded endpoints in your subclass:
       default: 'None',
       description: 'Fallback record count per page when omitted in query requests (falls back to settings.PAGINATION_DEFAULT_SIZE).',
     },
+    search_include_count: {
+      type: 'bool',
+      default: 'True',
+      description: 'Whether /search endpoint pagination executes a total count query.',
+    },
+    lookup_include_count: {
+      type: 'bool',
+      default: 'False',
+      description: 'Whether /lookup endpoint pagination executes a total count query.',
+    },
+    expose_restricted_meta: {
+      type: 'bool',
+      default: 'True',
+      description: 'Whether /_schema includes resource-scoped restricted field names in response metadata.',
+    },
     service: {
       type: 'Type[BaseService] | Any',
       description: 'Business service class callable. Auto-wired via Injector.',
     },
     pk_type: {
-      type: 'Type[Any] | None',
+      type: 'type[Any] | tuple[type[Any], ...] | None',
       default: 'None',
-      description: 'Optional explicit primary key type. If None, auto-resolved from model metadata.',
+      description: 'Optional explicit primary key type or tuple of types for composite keys. If None, auto-resolved from model metadata.',
     },
     prefix: {
       type: 'str',
@@ -251,7 +281,7 @@ Subclasses can override the core endpoint execution methods to customize respons
 ```python
 async def schema_endpoint(self, action: str | None = None) -> ResponseWrapper: ...
 ```
-*Resolves dynamic Pydantic V2 JSON schemas pruned according to active security context. Accepts an optional `action` parameter (`"create"`, `"update"`, `"view"`, `"lookup"`). If omitted, returns a mapping of all configured resource schemas.*
+*Resolves dynamic Pydantic V2 JSON schemas pruned according to active security context. Accepts an optional `action` parameter (`"create"`, `"update"`, `"view"`, `"lookup"`). If omitted, returns a mapping of all configured resource schemas. When `expose_restricted_meta=True`, `meta.restricted_fields` is automatically filtered to restrictions relevant to this router's resource.*
 
 ### `create_endpoint`
 ```python
@@ -262,6 +292,7 @@ async def create_endpoint(self, data_in: Any, service: BaseService) -> ResponseW
 ```python
 async def get_endpoint(self, id: Any, service: BaseService) -> ResponseWrapper: ...
 ```
+*Resolves full single or composite primary key targets via `service.get_by_pk(id)`, and falls back to `_resolve_partial_pk_record(...)` when partition keys are omitted from a composite key.*
 
 ### `get_all_endpoint`
 ```python
@@ -300,7 +331,14 @@ async def delete_endpoint(self, id: Any, service: BaseService, force: bool = Fal
 
 <Callout type="info" emoji="⚡">
   **Intelligent Projection (`_resolve_lookup_projections`):**
-  When processing `/lookup` queries, `BaseRouter` introspects `lookup_schema` and maps declared properties directly to model column attributes. It builds a database `load_only(*fields)` projection, automatically incorporates the primary key, and configures relationship loaders (`selectinload` for collections, `joinedload` for scalars). Only attributes declared in the lookup schema are loaded from the database.
+  When processing `/lookup` queries, `BaseRouter` validates `filters`, `sort`, and `include` against `allowed_lookup_fields` (which defaults to `lookup_schema` fields including nested dot-paths, model primary keys, and `partition_keys`). When `lookup_use_projection=True`, it introspects `lookup_schema` to build a database `load_only(*fields)` projection (automatically including primary keys) and configures relationship loaders (`selectinload` for collections, `joinedload` for scalars), loading only declared attributes from the database.
+</Callout>
+
+<Callout type="info" emoji="🔑">
+  **Composite & Partitioned Primary Key Routing:**
+  For models with composite primary keys (including PostgreSQL partitioned tables), `BaseRouter` automatically registers both:
+  1. A **single-segment route** (e.g., `/{id}`) with secondary/partition keys exposed as optional query parameters. When secondary keys are omitted, `_resolve_partial_pk_record()` queries up to two matching rows—raising `409 DuplicateEntity` if ambiguous.
+  2. A **full composite route** (e.g., `/{tenant_id}/{id}`) accepting all primary key path segments for direct `get_by_pk`, `update`, and `delete` execution.
 </Callout>
 
 <Callout type="warn" emoji="🛡️">
