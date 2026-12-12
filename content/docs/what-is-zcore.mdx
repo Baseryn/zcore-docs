@@ -97,10 +97,12 @@ You can mix and match ZCore components with native FastAPI patterns freely:
 <Tab value="Repository Only">
 
 ```python
+from sqlalchemy.ext.asyncio import AsyncSession
 from zcore import BaseRepository, Inject
 
 class TaskRepo(BaseRepository[Task]):
-    pass
+    def __init__(self, db: AsyncSession):
+        super().__init__(model=Task, db=db)
 
 @router.get("/tasks")
 async def list_tasks(repo: Inject[TaskRepo]):
@@ -216,7 +218,7 @@ You control the pace of adoption. Moving rightward along the spectrum is entirel
 ## Explore the Components
 
 <Cards>
-  <Card title="Inject & IoC Container" href="/docs/api-reference/ioc-container/">
+  <Card title="Inject & IoC Container" href="/docs/api-reference/ioc-container">
     Explore automatic type-safe constructor auto-wiring and signature caching.
   </Card>
   <Card title="Background Tasks & Scopes" href="/docs/api-reference/background-tasks">
