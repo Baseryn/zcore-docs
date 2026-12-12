@@ -92,8 +92,8 @@ ZCore provides structured configuration schemas for the database engine (`Databa
     ```dotenv
     # .env
     LOG_LEVEL=INFO
-    LOG_SQL_QUERIES=False              # Flat setting for query logging
-    SLOW_QUERY_THRESHOLD_MS=200.0      # Independently track slow queries
+    LOG_SQL_QUERIES=False                          # Flat setting for query logging
+    LOGGING='{"slow_query_threshold_ms": 200.0}'   # Independently track slow queries via LoggingSettings
     ```
 
     Initialize logging at the beginning of `main.py`:
