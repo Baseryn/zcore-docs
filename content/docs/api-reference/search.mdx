@@ -144,7 +144,7 @@ def build_query(self, search_in: SearchRequest) -> Select: ...
 
 ### `SearchRequest`
 
-Comprehensive request model containing dynamic search parameters. Automatically validates and bounds `size` via `model_validator(mode="after")`.
+Comprehensive request model containing dynamic search parameters. Enforces `size >= 1` and pagination mutual exclusivity via `model_validator(mode="after")`, while default resolution and upper-bound clamping are applied in `SearchEngine.build_query()` and `BaseRouter`.
 
 ```python
 from zcore import SearchRequest
@@ -174,8 +174,8 @@ from zcore import SearchRequest
     },
     size: {
       type: 'int | None',
-      default: 'settings.PAGINATION_DEFAULT_SIZE (20)',
-      description: 'The limit on retrieved records. Clamped between 1 and settings.PAGINATION_MAX_SIZE (100).',
+      default: 'None',
+      description: 'The limit on retrieved records (enforces >= 1 in validator; defaulted to settings.PAGINATION_DEFAULT_SIZE and clamped to settings.PAGINATION_MAX_SIZE or router overrides in SearchEngine.build_query() and BaseRouter).',
     },
     page: {
       type: 'int',
@@ -192,14 +192,19 @@ from zcore import SearchRequest
 
 ### `FilterItem`
 
-Pydantic model representing a single filtering condition, inverted operator, or nested boolean group.
+Pydantic model representing a single filtering condition, composite tuple comparison, inverted operator, or nested boolean group.
 
 <TypeTable
   type={{
     field: {
       type: 'str | None',
       default: 'None',
-      description: 'The dotted path representation of the field to filter (e.g., "owner.email").',
+      description: 'The dotted path representation of the field to filter (e.g., "owner.email"). Mutually exclusive with fields.',
+    },
+    fields: {
+      type: 'list[str] | None',
+      default: 'None',
+      description: 'Ordered list of direct model column names for composite tuple comparisons (supports in, not_in, eq, ne, not). Mutually exclusive with field and cannot be empty.',
     },
     op: {
       type: 'Literal["eq", "ne", "gt", "lt", "ge", "le", "like", "not_like", "ilike", "not_ilike", "contains", "not_contains", "startswith", "not_startswith", "endswith", "not_endswith", "in", "not_in", "between", "not_between", "is_null", "is_not_null", "or", "and", "not"]',
@@ -220,7 +225,7 @@ Pydantic model representing a single filtering condition, inverted operator, or 
 
 <Callout type="info" emoji="⚡">
   **Logical Negation (`not`):**
-  When `op="not"` is used with `items`, the sub-expressions are compiled as `not_(and_(*sub_exprs))`. When used with a single `field`, it compiles to `not_(field == value)`.
+  When `op="not"` is used with `items`, the sub-expressions are compiled as `not_(and_(*sub_exprs))`. When used with a single `field`, it compiles to `not_(field == value)`. When used with composite `fields`, it compiles to `not_(and_(col1 == val1, col2 == val2, ...))`.
 </Callout>
 
 ### `SortItem`

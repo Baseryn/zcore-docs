@@ -40,6 +40,11 @@ class BaseService(
     repository: {
       type: 'BaseRepository',
       description: 'The data persistence repository layer coordinating model access.',
+    },
+    auto_resolve_target: {
+      type: 'bool',
+      default: 'True',
+      description: 'Class attribute on WriteServiceMixin. When True, resolves primary key targets to persisted model instances before pre_update, pre_delete, and pre_restore (raising EntityNotFound if missing).',
     }
   }}
 />
@@ -89,6 +94,19 @@ async def get(
   }}
 />
 
+### `get_by_pk`
+
+Fetches a single domain entity by its single or composite primary key and applies the `post_get` hook (raises `EntityNotFound` if not found).
+
+```python
+async def get_by_pk(
+    self,
+    target: ModelType | Any,
+    fields: list[Any] | None = None,
+    options: list[ExecutableOption] | None = None,
+) -> ModelType: ...
+```
+
 ### `get_by_ids`
 
 Fetches a sequence of domain entities by their identifiers, applying the `post_get_multi` hook.
@@ -96,7 +114,7 @@ Fetches a sequence of domain entities by their identifiers, applying the `post_g
 ```python
 async def get_by_ids(
     self, 
-    ids: list[Any], 
+    ids: Sequence[Any], 
     fields: list[Any] | None = None, 
     options: list[ExecutableOption] | None = None
 ) -> Sequence[ModelType]: ...
@@ -123,6 +141,14 @@ Verifies the existence of a target entity matching criteria in the database.
 
 ```python
 async def exist(self, *criterion: Any, **filters: Any) -> bool: ...
+```
+
+### `exist_by_pk`
+
+Verifies the existence of an entity by its single or composite primary key.
+
+```python
+async def exist_by_pk(self, target: ModelType | Any) -> bool: ...
 ```
 
 ### `count`
@@ -159,7 +185,7 @@ async def create_multi(
 
 ### `update`
 
-Orchestrates modifications to an existing entity, merging `pre_update` data, calling `on_update`, executing `post_update`, and invoking `_safe_commit()`.
+Orchestrates modifications to an existing entity, resolving `target` (when `auto_resolve_target=True`), merging `pre_update` data, calling `on_update`, executing `post_update`, and invoking `_safe_commit()`.
 
 ```python
 async def update(
@@ -186,7 +212,7 @@ async def update_multi(
 
 ### `delete`
 
-Orchestrates the deletion of a single entity, triggering `pre_delete(target, force)`, calling `on_delete(target, force)`, executing `post_delete(model, force)`, and invoking `_safe_commit()`.
+Orchestrates the deletion of a single entity, resolving `target` (when `auto_resolve_target=True`), triggering `pre_delete(target, force)`, calling `on_delete(target, force)`, executing `post_delete(model, force)`, and invoking `_safe_commit()`.
 
 ```python
 async def delete(self, target: ModelType | Any, force: bool = False) -> ModelType: ...
@@ -197,12 +223,12 @@ async def delete(self, target: ModelType | Any, force: bool = False) -> ModelTyp
 Orchestrates batch deletions of multiple database records matching primary keys with `pre_delete_multi(ids, force)` / `post_delete_multi(models, force)` hooks.
 
 ```python
-async def delete_multi(self, ids: list[Any], force: bool = False) -> Sequence[ModelType]: ...
+async def delete_multi(self, ids: Sequence[Any], force: bool = False) -> Sequence[ModelType]: ...
 ```
 
 ### `restore`
 
-Orchestrates the restoration of a soft-deleted domain entity, triggering `pre_restore`, calling `on_restore`, executing `post_restore`, and invoking `_safe_commit()`.
+Orchestrates the restoration of a soft-deleted domain entity, resolving `target` (when `auto_resolve_target=True`), triggering `pre_restore`, calling `on_restore`, executing `post_restore`, and invoking `_safe_commit()`.
 
 ```python
 async def restore(self, target: ModelType | Any) -> ModelType: ...
@@ -213,7 +239,7 @@ async def restore(self, target: ModelType | Any) -> ModelType: ...
 Orchestrates batch restorations of multiple soft-deleted records with `pre_restore_multi` / `post_restore_multi` hooks and safe commit.
 
 ```python
-async def restore_multi(self, ids: list[Any]) -> Sequence[ModelType]: ...
+async def restore_multi(self, ids: Sequence[Any]) -> Sequence[ModelType]: ...
 ```
 
 ---
@@ -245,9 +271,9 @@ These methods directly delegate to the bound repository and can be overridden to
 * `async def on_update(self, target: ModelType | Any, schema: BaseModel, partial: bool = False, **extra_data: Any) -> ModelType | None`
 * `async def on_update_multi(self, data: dict[ModelType | Any, BaseModel], partial: bool = False, refresh: bool = False) -> Sequence[ModelType]`
 * `async def on_delete(self, target: ModelType | Any, force: bool = False) -> ModelType | None`
-* `async def on_delete_multi(self, ids: list[Any], force: bool = False) -> Sequence[ModelType]`
+* `async def on_delete_multi(self, ids: Sequence[Any], force: bool = False) -> Sequence[ModelType]`
 * `async def on_restore(self, target: ModelType | Any) -> ModelType | None`
-* `async def on_restore_multi(self, ids: list[Any]) -> Sequence[ModelType]`
+* `async def on_restore_multi(self, ids: Sequence[Any]) -> Sequence[ModelType]`
 * `async def on_search(self, search_in: SearchRequest, pagination: Any = None, fields: list[Any] | None = None, options: list[ExecutableOption] | None = None) -> Any`
 
 ---
@@ -276,7 +302,7 @@ Override these hooks in your service to execute custom business logic before or 
     },
     'pre_update(target, schema, partial)': {
       type: 'dict | None',
-      description: 'Triggered before update. Returning a dict merges values into the update payload.',
+      description: 'Triggered before update (receives resolved model when auto_resolve_target=True). Returning a dict merges values into the update payload.',
     },
     'post_update(model)': {
       type: 'None',
@@ -290,9 +316,9 @@ Override these hooks in your service to execute custom business logic before or 
       type: 'None',
       description: 'Triggered after batch update.',
     },
-    'pre_delete(id, force=False)': {
+    'pre_delete(target, force=False)': {
       type: 'None',
-      description: 'Triggered before single-record deletion. Receives force flag.',
+      description: 'Triggered before single-record deletion (receives resolved model when auto_resolve_target=True) and force flag.',
     },
     'post_delete(model, force=False)': {
       type: 'None',
@@ -306,9 +332,9 @@ Override these hooks in your service to execute custom business logic before or 
       type: 'None',
       description: 'Triggered after batch deletion. Receives force flag.',
     },
-    'pre_restore(id)': {
+    'pre_restore(target)': {
       type: 'None',
-      description: 'Triggered before single-record soft-delete recovery.',
+      description: 'Triggered before single-record soft-delete recovery (receives resolved model when auto_resolve_target=True).',
     },
     'post_restore(model)': {
       type: 'None',

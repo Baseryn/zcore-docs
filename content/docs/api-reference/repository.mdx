@@ -47,9 +47,13 @@ class BaseRepository(
       type: 'tuple[Any, ...]',
       description: 'Tuple of primary key column representations of the bound model.',
     },
+    pk_keys: {
+      type: 'tuple[str, ...]',
+      description: 'Tuple of Python ORM attribute keys mapped to the model primary keys (distinct from physical DB column names in pk_names).',
+    },
     pk_names: {
       type: 'tuple[str, ...]',
-      description: 'Tuple of primary key column name strings (e.g., ("id",) or ("id", "operation_date")).',
+      description: 'Tuple of physical database primary key column name strings (e.g., ("id",) or ("id", "operation_date")).',
     },
     is_composite_pk: {
       type: 'bool',
@@ -59,14 +63,18 @@ class BaseRepository(
       type: 'Any',
       description: 'Convenience property for single primary key models. Adheres to Fail-Fast: raises AttributeError on composite PK models.',
     },
+    pk_key: {
+      type: 'str',
+      description: 'Convenience property returning the single primary key Python ORM attribute key. Raises AttributeError on composite PK models.',
+    },
     pk_name: {
       type: 'str',
-      description: 'Convenience property returning the single primary key column name. Raises AttributeError on composite PK models.',
+      description: 'Convenience property returning the single primary key physical database column name. Raises AttributeError on composite PK models.',
     },
     cursor_field: {
-      type: 'str',
-      default: 'self.pk_names[0]',
-      description: 'The model field coordinate used during keyset cursor pagination. Raises AttributeError on composite models unless explicitly configured or sorted.',
+      type: 'str | None',
+      default: 'self.pk_keys[0] (or None for composite PKs)',
+      description: 'Default coordinate field (ORM attribute key) for keyset cursor pagination. Returns None on composite primary key models to allow multi-column PK keyset pagination unless explicitly configured.',
     }
   }}
 />
@@ -158,6 +166,48 @@ async def get(
     returns: {
       type: 'ModelType | None',
       description: 'The retrieved database model instance, or None if not found.',
+    }
+  }}
+/>
+
+### `get_by_pk`
+
+Fetches a single record by its single or composite primary key target.
+
+```python
+async def get_by_pk(
+    self,
+    target: ModelType | Any,
+    fields: list[Any] | None = None,
+    options: list[ExecutableOption] | None = None,
+    include_deleted: bool = False,
+) -> ModelType | None: ...
+```
+
+<TypeTable
+  type={{
+    target: {
+      type: 'ModelType | Any',
+      description: 'Model instance, scalar key, tuple/list of composite key values, or mapping of key fields to values.',
+    },
+    fields: {
+      type: 'list[Any] | None',
+      default: 'None',
+      description: 'Specific entity attributes to selectively load (load_only).',
+    },
+    options: {
+      type: 'list[ExecutableOption] | None',
+      default: 'None',
+      description: 'Additional SQLAlchemy executable options.',
+    },
+    include_deleted: {
+      type: 'bool',
+      default: 'False',
+      description: 'If True, bypasses scope_query (e.g., soft-delete filtering) during lookup.',
+    },
+    returns: {
+      type: 'ModelType | None',
+      description: 'The retrieved model instance, or None if no matching record is found.',
     }
   }}
 />
@@ -270,6 +320,36 @@ async def exist(self, *criterion: Any, **filters: Any) -> bool: ...
   }}
 />
 
+### `exist_by_pk`
+
+Checks if a record matching the single or composite primary key target exists in the database.
+
+```python
+async def exist_by_pk(
+    self,
+    target: ModelType | Any,
+    include_deleted: bool = False,
+) -> bool: ...
+```
+
+<TypeTable
+  type={{
+    target: {
+      type: 'ModelType | Any',
+      description: 'Model instance, scalar key, tuple/list of composite key values, or mapping of key fields to values.',
+    },
+    include_deleted: {
+      type: 'bool',
+      default: 'False',
+      description: 'If True, bypasses scope_query (e.g., soft-delete filtering) during lookup.',
+    },
+    returns: {
+      type: 'bool',
+      description: 'True if a matching record exists, False otherwise.',
+    }
+  }}
+/>
+
 ### `count`
 
 Counts records matching dynamic criteria.
@@ -301,7 +381,7 @@ async def count(self, *criterion: Any, **filters: Any) -> int: ...
 
 ### `create`
 
-Creates and persists a single record from a Pydantic schema.
+Creates and persists a single record from a Pydantic schema, automatically stripping any fields restricted in `ctx.restricted_fields` from the input schema.
 
 ```python
 async def create(self, schema: BaseModel, **extra_data: Any) -> ModelType: ...
@@ -311,7 +391,7 @@ async def create(self, schema: BaseModel, **extra_data: Any) -> ModelType: ...
   type={{
     schema: {
       type: 'BaseModel',
-      description: 'Validated Pydantic schema containing properties for the new record.',
+      description: 'Validated Pydantic schema containing properties for the new record (restricted fields in ctx.restricted_fields are filtered out automatically).',
     },
     '**extra_data': {
       type: 'Any',
@@ -326,7 +406,7 @@ async def create(self, schema: BaseModel, **extra_data: Any) -> ModelType: ...
 
 ### `create_multi`
 
-Creates multiple database records with dialect-aware fallback for returning support.
+Creates multiple database records with dialect-aware fallback for returning support, automatically filtering fields restricted in `ctx.restricted_fields`.
 
 ```python
 async def create_multi(
@@ -340,7 +420,7 @@ async def create_multi(
   type={{
     schemas: {
       type: 'list[BaseModel]',
-      description: 'A list of Pydantic schemas representing the new database objects.',
+      description: 'A list of Pydantic schemas representing the new database objects (restricted fields in ctx.restricted_fields are filtered out automatically).',
     },
     refresh: {
       type: 'bool',
@@ -356,7 +436,7 @@ async def create_multi(
 
 ### `update`
 
-Updates an existing database record from a model instance, scalar primary key, composite tuple, or composite mapping.
+Updates an existing database record from a model instance, scalar primary key, composite tuple, or composite mapping, automatically filtering fields restricted in `ctx.restricted_fields`.
 
 ```python
 async def update(
@@ -376,7 +456,7 @@ async def update(
     },
     schema: {
       type: 'BaseModel',
-      description: 'The Pydantic update schema containing modified parameters.',
+      description: 'The Pydantic update schema containing modified parameters (restricted fields in ctx.restricted_fields are filtered out automatically).',
     },
     partial: {
       type: 'bool',
@@ -396,7 +476,7 @@ async def update(
 
 ### `update_multi`
 
-Bulk updates multiple database records using DBAPI executemany. Validates complete key payloads for both single and composite key entities.
+Bulk updates multiple scoped database records supporting single or composite primary keys. Fetches existing records via `get_by_ids` (enforcing `scope_query` and soft-delete filters), applies unrestricted fields from each schema (`ctx.restricted_fields` filtered out), and flushes changes within the active transaction.
 
 ```python
 async def update_multi(
@@ -421,7 +501,7 @@ async def update_multi(
     refresh: {
       type: 'bool',
       default: 'False',
-      description: 'Maintained for interface consistency.',
+      description: 'If True, executes an explicit database refresh on each updated record.',
     },
     returns: {
       type: 'Sequence[ModelType]',
@@ -458,7 +538,7 @@ async def delete(self, target: ModelType | Any, force: bool = False) -> ModelTyp
 
 ### `delete_multi`
 
-Deletes multiple records matching the provided sequence of primary keys. Automatically executes an atomic soft-delete update (`deleted_at = now()`) unless `force=True`. Supports single and composite entities with partition pruning.
+Deletes multiple scoped records matching the provided sequence of primary keys. When `force=False`, filters target keys through `_get_base_query()` (respecting `scope_query`) and executes an atomic soft-delete update (`deleted_at = utc_now()`) unless `force=True`. Supports single and composite entities with partition pruning.
 
 ```python
 async def delete_multi(self, ids: Sequence[Any], force: bool = False) -> Sequence[ModelType]: ...
@@ -484,7 +564,7 @@ async def delete_multi(self, ids: Sequence[Any], force: bool = False) -> Sequenc
 
 ### `restore`
 
-Restores a previously soft-deleted record by primary key, composite tuple/mapping, or model instance.
+Restores a previously soft-deleted record by primary key, composite tuple/mapping, or model instance. Returns `None` if the record is not found, is not currently soft-deleted (`not record.is_deleted`), or soft-delete is unsupported.
 
 ```python
 async def restore(self, target: ModelType | Any) -> ModelType | None: ...
@@ -498,7 +578,7 @@ async def restore(self, target: ModelType | Any) -> ModelType | None: ...
     },
     returns: {
       type: 'ModelType | None',
-      description: 'The restored database model instance, or None if not found or unsupported.',
+      description: 'The restored database model instance, or None if not found, not soft-deleted, or unsupported.',
     }
   }}
 />
