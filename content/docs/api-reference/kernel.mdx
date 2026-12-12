@@ -64,7 +64,7 @@ def add_plugin(self, plugin: Plugin) -> None: ...
 
 ### `setup`
 
-Initializes plugin structures and registers core singletons in the IoC container. Sorts dependencies topologically, calls `plugin.setup(app)` on each plugin, and registers `EventDispatcher`.
+Registers the `EventDispatcher` singleton in the IoC container first, then sorts plugin dependencies topologically and calls `plugin.setup(app)` on each sorted plugin—ensuring plugins can resolve `EventDispatcher` directly inside `setup(app)`.
 
 ```python
 def setup(self, app: FastAPI) -> None: ...
@@ -85,7 +85,7 @@ def setup(self, app: FastAPI) -> None: ...
 
 ### `lifespan`
 
-Asynchronous context manager governing the active FastAPI application lifespan. Sequentially invokes startup lifecycle phases on sorted plugins and guarantees clean, reversed teardown triggers upon termination, including automatic database and cache connection disposal.
+Asynchronous context manager governing the active FastAPI application lifespan. Sequentially invokes startup lifecycle phases on sorted plugins and guarantees fault-isolated, reversed teardown triggers for started plugins upon termination or startup failure, including automatic database and cache connection disposal.
 
 ```python
 @asynccontextmanager
@@ -107,8 +107,8 @@ async def lifespan(self, app: FastAPI) -> AsyncGenerator[None, None]: ...
 
 <Callout type="warn" emoji="⚠️">
   **Lifespan Execution Order:**
-  * **Startup (Topological Order):** `before_startup` $\rightarrow$ `on_startup` $\rightarrow$ `after_startup`.
-  * **Shutdown (Reversed Topological Order):** `on_shutdown` is invoked in strictly reversed dependency order to ensure upstream resources remain available until dependents have closed cleanly. Following plugin shutdowns, automatic teardown of the cache subsystem (`close_cache()`) and database engine (`db_manager.close()`) is performed.
+  * **Startup (Topological Order):** `before_startup` $\rightarrow$ `on_startup` (tracking each started plugin in `started_plugins`) $\rightarrow$ `after_startup`.
+  * **Shutdown (Reversed Topological Order & Fault Isolation):** `on_shutdown` is invoked in strictly reversed order **only** for plugins in `started_plugins` (ensuring unstarted plugins are skipped if startup fails midway). Each `on_shutdown()`, `close_cache()`, and `db_manager.close()` call runs inside fault-isolated exception handling that logs failures without preventing remaining plugin teardowns or framework cleanup steps.
 </Callout>
 
 ---

@@ -193,7 +193,7 @@ def resolve(
   **Constructor Auto-Wiring & `_DependencySignature` Caching:**
   When auto-wiring class constructors:
   * **Keyword Injection (`**kwargs`):** Dependencies are assembled into a keyword dictionary and injected via `target_class(**resolved_kwargs)`, preventing argument misplacement.
-  * **Default Parameter Bypass:** Parameters declaring default values (`param.default is not empty`) that are not explicitly registered in the container (such as primitive `int`, `str`, or unregistered optional types) are skipped, allowing Python to safely apply their declared defaults.
+  * **Scope-Aware Optional Parameters & Guardrails:** Parameters declaring default values whose types are non-classes or unwirable builtins (`str`, `int`, `float`, `bool`, etc.) are skipped so Python applies their declared defaults. Class-typed optional parameters are stored in `optional_map` and checked via `_is_resolvable_optional()`: they are injected **only** if registered and resolvable in the current execution scope (so optional scoped dependencies fall back to their defaults outside an active scope instead of raising `DIException`). Conversely, directly auto-wiring a required builtin type or an unresolved string forward reference raises `DIException`.
   * **Signature Cache:** Evaluated parameter-to-dependency mappings are stored in `_dependency_signature_cache` as list-compatible `_DependencySignature` instances, bypassing reflection overhead on subsequent resolutions.
 </Callout>
 
@@ -257,7 +257,16 @@ async def process_report():
 
 ### `background_task`
 
-Decorator that wraps a background task with an isolated `background_scope` and automatically resolves any unprovided type-annotated parameters from the IoC container using `_unwrap_type`. Supports both asynchronous coroutines and synchronous functions (executed in a worker threadpool).
+Decorator that wraps a background task with an isolated `background_scope` and automatically resolves any unprovided type-annotated parameters from the IoC container using `_unwrap_type`. Supports both bare usage (`@background_task`) and parameterized scope configuration (`@background_task(inherit_context=..., **custom_context)`), as well as both asynchronous coroutines and synchronous functions (executed in a worker threadpool).
+
+```python
+def background_task(
+    func: Callable[..., Any] | None = None,
+    *,
+    inherit_context: bool = True,
+    **custom_context: Any,
+) -> Callable[..., Any]: ...
+```
 
 ```python
 import uuid
@@ -267,6 +276,10 @@ from tasks.services import TaskService
 @background_task
 async def send_welcome_email(user_id: uuid.UUID, email_service: TaskService):
     await email_service.notify(user_id)
+
+@background_task(inherit_context=False, source="cron")
+async def run_scheduled_cleanup(task_service: TaskService):
+    await task_service.cleanup_expired()
 ```
 
 <Callout type="warn" emoji="⚠️">

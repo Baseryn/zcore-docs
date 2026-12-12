@@ -57,7 +57,7 @@ class PaginatedResult(Generic[T]):
 
 ### `PageNumberParams`
 
-Pydantic V2 schema validating query parameters for offset-based pagination. Page sizes are automatically bounded between `1` and `settings.PAGINATION_MAX_SIZE`.
+Pydantic V2 schema validating query parameters for offset-based pagination. Schema validation only enforces `size >= 1` when specified; default resolution and upper-bound clamping to `PAGINATION_MAX_SIZE` are applied in `PageNumberPagination.paginate()` and `BaseRouter`.
 
 ```python
 class PageNumberParams(BaseModel):
@@ -77,13 +77,13 @@ class PageNumberParams(BaseModel):
     },
     size: {
       type: 'int | None',
-      default: 'settings.PAGINATION_DEFAULT_SIZE (20)',
-      description: 'Maximum records per page. Automatically clamped to settings.PAGINATION_MAX_SIZE (100).',
+      default: 'None',
+      description: 'Maximum records per page (enforces >= 1 in validator; defaulted and clamped in paginate() / BaseRouter).',
     },
     sort_by: {
       type: 'str | None',
       default: 'None',
-      description: 'Model attribute name to apply sorting on. Validated against model columns.',
+      description: 'Model attribute name to apply sorting on. Validated against ctx.restricted_fields and model columns.',
     },
     sort_order: {
       type: 'Literal["asc", "desc"]',
@@ -100,7 +100,7 @@ class PageNumberParams(BaseModel):
 
 ### `CursorParams`
 
-Pydantic V2 schema validating query parameters for keyset-based cursor pagination. Supports runtime coordinate field and direction overrides.
+Pydantic V2 schema validating query parameters for keyset-based cursor pagination. Supports runtime coordinate field and direction overrides. Schema validation enforces `size >= 1` when specified, while defaulting and max-size clamping occur in `CursorPagination.paginate()` and `BaseRouter`.
 
 ```python
 class CursorParams(BaseModel):
@@ -119,18 +119,18 @@ class CursorParams(BaseModel):
     },
     size: {
       type: 'int | None',
-      default: 'settings.PAGINATION_DEFAULT_SIZE (20)',
-      description: 'Maximum records per dataset. Clamped to settings.PAGINATION_MAX_SIZE (100).',
+      default: 'None',
+      description: 'Maximum records per dataset (enforces >= 1 in validator; defaulted and clamped in paginate() / BaseRouter).',
     },
     cursor_field: {
       type: 'str | None',
       default: 'None',
-      description: 'Runtime model attribute used as coordinate. If None, falls back to paginator cursor_field or primary key.',
+      description: 'Runtime model attribute used as coordinate. If None, falls back to paginator cursor_field, existing query order, or primary key(s).',
     },
     order: {
       type: 'Literal["asc", "desc"] | str | None',
       default: 'None',
-      description: 'Runtime traversal direction. If None, falls back to paginator order (default: "desc").',
+      description: 'Runtime traversal direction ("asc" or "desc"). If None, falls back to paginator order (default: "desc").',
     }
   }}
 />
@@ -147,6 +147,12 @@ Offset-based pagination strategy supporting dynamic column sorting and optional 
 class PageNumberPagination(BasePagination[T]):
     params_class = PageNumberParams
 
+    def __init__(
+        self,
+        default_size: int | None = None,
+        max_size: int | None = None,
+    ) -> None: ...
+
     async def paginate(
         self,
         session: AsyncSession,
@@ -156,9 +162,24 @@ class PageNumberPagination(BasePagination[T]):
     ) -> PaginatedResult[T]: ...
 ```
 
+<TypeTable
+  type={{
+    default_size: {
+      type: 'int | None',
+      default: 'None',
+      description: 'Optional fallback page size override (defaults to settings.PAGINATION_DEFAULT_SIZE).',
+    },
+    max_size: {
+      type: 'int | None',
+      default: 'None',
+      description: 'Optional maximum page size cap override (defaults to settings.PAGINATION_MAX_SIZE).',
+    }
+  }}
+/>
+
 #### Execution Logic
-1. Computes SQL offset: `(params.page - 1) * params.size`.
-2. Validates `sort_by` against model columns via SQLAlchemy reflection, raising `ValidationError` if the column does not exist.
+1. Resolves effective `size` (using `params.size`, `default_size` / `settings.PAGINATION_DEFAULT_SIZE`, clamped to `_max_size` / `max_size` / `settings.PAGINATION_MAX_SIZE`) and computes SQL offset: `(params.page - 1) * size`.
+2. Validates `sort_by` against `ctx.restricted_fields` (raising `ForbiddenError` if restricted) and model columns via SQLAlchemy reflection (raising `ValidationError` if the column does not exist).
 3. If `include_count=True`:
    * Executes a `func.count()` subquery without ordering to compute `total` and `total_pages`.
    * Queries the bounded slice via `query.offset(offset).limit(size)`.
@@ -190,7 +211,9 @@ class CursorPagination(BasePagination[T]):
     def __init__(
         self,
         cursor_field: str | None = None,
-        order: str = "desc"
+        order: str = "desc",
+        default_size: int | None = None,
+        max_size: int | None = None,
     ): ...
 
     async def paginate(
@@ -207,32 +230,43 @@ class CursorPagination(BasePagination[T]):
     cursor_field: {
       type: 'str | None',
       default: 'None',
-      description: 'Model attribute key used as coordinate. If None, dynamically inspects the declarative model and defaults to its primary key column.',
+      description: 'Model attribute key used as coordinate. If None, preserves existing query ordering or defaults to the model primary key column(s).',
     },
     order: {
       type: 'str',
       default: '"desc"',
-      description: 'Default sorting direction ("asc" or "desc"). Overridable via CursorParams.order.',
+      description: 'Default sorting direction ("asc" or "desc"). Validated on paginate() and overridable via CursorParams.order.',
+    },
+    default_size: {
+      type: 'int | None',
+      default: 'None',
+      description: 'Optional fallback page size override (defaults to settings.PAGINATION_DEFAULT_SIZE).',
+    },
+    max_size: {
+      type: 'int | None',
+      default: 'None',
+      description: 'Optional maximum page size cap override (defaults to settings.PAGINATION_MAX_SIZE).',
     }
   }}
 />
 
-#### Dynamic Compound Keyset Evaluation & Tie-Breaking
-When paginating by non-unique fields (e.g. `operation_date` or `priority`), duplicate values can cause missed records. `CursorPagination` pairs the coordinate field with the model's primary key (`pk_col`) for tie-breaking:
+#### Dynamic Compound Keyset, Composite PKs & Multi-Column Ordering
+When paginating by non-unique fields (e.g. `operation_date` or `priority`), duplicate values can cause missed records. `CursorPagination` pairs the coordinate field with the model's primary key(s) (`pk_keys`) for tie-breaking:
 
 * **Desc Order:** `WHERE (col < val) OR (col == val AND pk < last_pk)`
 * **Asc Order:** `WHERE (col > val) OR (col == val AND pk > last_pk)`
 
-Before applying keyset ordering, `CursorPagination` resets any conflicting sorting via `query = query.order_by(None)` and applies compound `ORDER BY` clauses:
-* `query.order_by(col.desc(), pk_col.desc())` (or `.asc()`).
+`CursorPagination` natively supports **single and composite primary keys** (encoding a `pks` dictionary in the cursor token, or compact `{"value": ..., "pk": ...}` for simple single-PK queries) and **preserves existing multi-column `query` ordering** (encoding extra sort values under `values` in the cursor) when no conflicting `cursor_field` is specified, appending any remaining PK columns as tie-breakers.
+
+#### Null Handling, Validation & Restricted-Field Redaction
+* **Order & Field Validation:** Validates that `order` is `"asc"` or `"desc"` (`ValidationError` otherwise). Client-supplied `cursor_field` values targeting restricted fields in `ctx.restricted_fields` immediately raise `ForbiddenError`.
+* **Server-Side Redaction for Internal Sorts:** If an internal query already orders by a restricted field, its value is redacted from the client cursor token and resolved securely server-side by primary key (under `model.scope_query`) when decoding the next page cursor.
+* **Dialect-Aware `NULL` Handling:** Enforces deterministic `NULLS LAST` ordering and null-safe keyset predicates across SQL dialects, including tailored `NULL` comparison logic for MySQL and MariaDB.
 
 #### Type Coercion & PostgreSQL Driver Safety
-The cursor string is an opaque, URL-safe Base64 token encoding `{"value": ..., "pk": ...}`:
+The cursor string is an opaque, URL-safe Base64 token encoding `{"value": ..., "pk": ...}` (or `{"value": ..., "pks": {...}, "values": {...}}` for composite/multi-column keysets):
 * **Serialization (`_encode_cursor`):** Automatically converts `datetime` (UTC ISO formatted), `date` (`isoformat()`), `uuid.UUID`, and `Decimal` (string converted) instances safely into the JSON payload.
 * **Deserialization & Driver Coercion:** Inspects the SQLAlchemy column type (`python_type` and `isinstance(col.type, Date | DateTime)`). Converts ISO strings to `datetime.date` (stripping time components via `val.split("T")[0]`), resolving driver-level mismatches (`DatatypeMismatchError`) in strictly typed drivers like `asyncpg`. Automatically coerces `uuid.UUID`, `int`, and `float`.
-
-#### Fail-Fast on Composite Primary Keys
-On composite primary key models (`self.is_composite_pk is True`), keyset pagination requires an explicit single coordinate column. Accessing `cursor_field` without an explicit field configuration on the repository or search request raises an `AttributeError`.
 
 #### Generated `meta` Structure
 ```json
