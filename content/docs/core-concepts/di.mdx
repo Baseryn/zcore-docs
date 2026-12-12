@@ -84,7 +84,7 @@ class TaskService:
 When `container.resolve(TaskService)` is invoked:
 
 1. **Inspection & Type Unwrapping (`_unwrap_type`):** ZCore inspects the constructor parameters via `inspect.signature` and `typing.get_type_hints`. It recursively unwraps `Annotated`, `typing.Union`, and Python 3.10+ union types (such as `IService | None = None`) to locate the underlying dependency.
-2. **Default Parameter Handling:** If a constructor parameter declares a default value (`param.default is not empty`) and its type is **not** explicitly registered in the container (such as primitive `int`, `str`, or unregistered optional objects), the container skips auto-wiring for that parameter. Python then safely applies the declared default (e.g. `timeout = 30`). If a dependency is explicitly registered in the container, it takes precedence and is injected.
+2. **Default & Scope-Aware Optional Parameter Handling:** Parameters with default values whose unwrapped types are non-classes or unwirable builtins (`str`, `int`, `float`, `bool`, `dict`, `list`, etc.) are skipped so Python safely applies the declared default (e.g. `timeout = 30`). Class-typed optional parameters are stored in `optional_map` and checked at resolution time: they are injected **only** if registered and resolvable in the current execution scope (so an optional scoped dependency like `db: AsyncSession | None = None` falls back to its default outside an active scope instead of raising `DIException`). Directly auto-wiring a required builtin type or an unresolved forward reference raises an explicit `DIException`.
 3. **Keyword-Based Auto-Wiring (`**kwargs`):** Auto-wiring resolves dependencies into a named dictionary (`resolved_kwargs`) and constructs classes using `target_class(**resolved_kwargs)`. This eliminates argument misplacement when optional/default parameters precede registered ones or when keyword-only parameters are utilized.
 4. **Signature Caching (`_DependencySignature`):** Evaluated constructor parameter maps are cached in `_dependency_signature_cache` using a specialized `_DependencySignature` structure. Subsequent resolutions bypass reflection completely, reading directly from the cache to construct instances with minimal reflection overhead.
 
@@ -116,8 +116,8 @@ ZCore provides two utilities for safe background processing:
 
 ### A. The `@background_task` Decorator
 
-Decorate any asynchronous coroutine or standard synchronous function. The decorator:
-1. Spawns an isolated `background_scope()`.
+Decorate any asynchronous coroutine or standard synchronous function—either bare (`@background_task`) or parameterized (`@background_task(inherit_context=..., **custom_context)`). The decorator:
+1. Spawns an isolated `background_scope(inherit_context=..., **custom_context)`.
 2. Automatically allocates a fresh, dedicated `AsyncSession`.
 3. Inspects the function's signature and auto-resolves any missing type-annotated dependencies via `container.resolve()` using `_unwrap_type`.
 4. Executes synchronous functions in a dedicated worker threadpool via `anyio.to_thread.run_sync`.
@@ -131,6 +131,11 @@ from tasks.services import TaskService
 async def send_welcome_email(user_id: uuid.UUID, service: TaskService):
     # 'service' and its underlying AsyncSession are automatically resolved in an isolated scope
     await service.notify(user_id)
+
+@background_task(inherit_context=False, source="cron")
+async def run_scheduled_digest(service: TaskService):
+    # Runs with an empty context seeded only with source="cron"
+    await service.send_digests()
 ```
 
 <Callout type="warn" emoji="⚠️">

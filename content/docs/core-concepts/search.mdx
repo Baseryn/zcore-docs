@@ -37,17 +37,24 @@ The compiler supports a comprehensive catalog of relational, pattern-matching, r
 | **Range & Lists** | `between`, `not_between`, `in`, `not_in` | Coerces lists of values and compiles to `.between()` / `not_(.between())` or `.in_()` / `not_(.in_())`. |
 | **Nullability** | `is_null`, `is_not_null` | Compiles to `col.is_(None)` or `col.isnot(None)` (accepts `true` or `null`). |
 | **Logical Grouping** | `and`, `or` | Evaluates sub-filters in `items` recursively and wraps in `and_(*sub_exprs)` or `or_(*sub_exprs)`. |
-| **Logical Negation** | `not` | Negates a single field (`not_(col == val)`) or negates an entire sub-block (`not_(and_(*sub_exprs))`). |
+| **Logical Negation** | `not` | Negates a single `field` (`not_(col == val)`), composite `fields` tuple (`not_(and_(...))`), or an entire sub-block (`not_(and_(*sub_exprs))`). |
+| **Composite Tuple (`fields`)** | `in`, `not_in`, `eq`, `ne`, `not` | Compiles direct multi-column `fields: ["col1", "col2"]` filters into `tuple_(*cols).in_(...)`, compound `and_()`, or `not_()` expressions. |
 
 ```python
 # Example: Nested logical NOT compilation in search.py
 if f.op == "not":
     if f.items:
-        sub_exprs = [self._get_operator_expression(item) for item in f.items if item is not None]
+        sub_exprs = [self._get_operator_expression(item) for item in f.items]
+        sub_exprs = [e for e in sub_exprs if e is not None]
         return not_(and_(*sub_exprs)) if sub_exprs else None
-    elif f.field:
-        expr = self._build_expression_for_field(self.model, f.field, "eq", f.value)
-        return not_(expr) if expr is not None else None
+    if f.fields:
+        not_tuple_expr = self._build_tuple_expression(f.fields, "eq", f.value)
+        return not_(not_tuple_expr)
+    if f.field:
+        not_field_expr = self._build_expression_for_field(
+            self.model, f.field, "eq", f.value
+        )
+        return not_(not_field_expr) if not_field_expr is not None else None
 ```
 
 ---
@@ -56,20 +63,24 @@ if f.op == "not":
 
 The defining security feature of `SearchEngine` is its seamless integration with **`ZContext`**.
 
-Before compiling any comparison clause, the engine invokes `_validate_filter_field`. This recursively resolves dot-paths (e.g., `assignee.profile.salary`) and validates them against the active user's `ctx.restricted_fields`:
+Before compiling any comparison clause or relation include, the engine invokes `_validate_filter_field` and `_validate_request`. These walk every dot-path segment (e.g., `post.profile.bio` or `assignee.profile.salary`) and evaluate both intermediate relation paths (such as `post.profile`) and action-scoped rules (e.g., `tasks.listview.salary` via `is_field_restricted(..., action=ctx.get("action"))`) against the active user's `ctx.restricted_fields`:
 
 ```python
 # Internal security validation in search.py
-if self._is_path_restricted(current_path, restricted):
+if (
+    self._is_path_restricted(current_path, restricted)
+    or is_field_restricted(part, current_model, restricted, action=current_action)
+    or is_field_restricted(remaining_path, current_model, restricted, action=current_action)
+):
     raise ForbiddenError(f"Filtering by restricted path '{current_path}' is forbidden.")
 ```
 
 <Callout type="info" emoji="🛡️">
   **Protection Against Data Inference:**
-  If a user lacks permission to view `tasks.salary`, and attempts to deduce salaries by sending:
-  `{ "field": "salary", "op": "gt", "value": 80000 }`
+  If a user lacks permission to view `tasks.salary` (or an intermediate relation like `post.profile`), and attempts to deduce data by sending:
+  `{ "field": "salary", "op": "gt", "value": 80000 }` or traversing `post.profile.bio`
   
-  The engine blocks the query before it hits the database and raises a `ForbiddenError`. Users cannot probe or infer values for columns they are unauthorized to access.
+  The engine blocks the query before it hits the database and raises a `ForbiddenError`. Users cannot probe or infer values for columns or relations they are unauthorized to access.
 </Callout>
 
 ---
@@ -84,7 +95,7 @@ ZCore enforces strict, hierarchical boundaries during the validation sweep:
   > **model.__max_search_depth__** $\longrightarrow$ **settings.SEARCH_MAX_DEPTH** $\longrightarrow$ **Default (3)**
   
   Exceeding this threshold raises a `ValidationError("Search query filter structure is too complex.")`.
-* **Automatic Page Size Clamping:** The `size` parameter in `SearchRequest` is validated via Pydantic V2 `model_validator(mode="after")`. If omitted, it defaults to `settings.PAGINATION_DEFAULT_SIZE` (default: 20). If specified, it is strictly clamped between `1` and `settings.PAGINATION_MAX_SIZE` (default: 100), preventing massive unbounded database dumps.
+* **Automatic Page Size Clamping:** `SearchRequest` only enforces a lower bound (`size >= 1`) during schema validation so router-level overrides (`default_page_size`, `max_page_size`, `max_lookup_size`) can be applied cleanly. Final defaulting and upper-bound clamping between `1` and the effective maximum (`router` override or `settings.PAGINATION_MAX_SIZE`, defaulting to 100, with fallback to `settings.PAGINATION_DEFAULT_SIZE`, defaulting to 20) are enforced inside `SearchEngine.build_query()`, `BaseRouter`, and `BasePagination`—preventing massive unbounded database dumps.
 * **Pagination Mutual Exclusivity (Fail-Fast):** `SearchRequest` strictly forbids combining keyset cursor tokens with offset page numbers (`cursor is not empty and page > 1`). Attempting to send both conflicting parameters raises a `422 RequestValidationError` (`Cannot combine 'cursor' with 'page' > 1`), preventing silent parameter drops and frontend state drift.
 
 ---

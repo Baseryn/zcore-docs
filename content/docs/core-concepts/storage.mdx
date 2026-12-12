@@ -42,25 +42,26 @@ if physical_path is None:
 
 Relying purely on file extensions (`.png`, `.pdf`) or client-provided `Content-Type` headers is completely insecure, as attackers can disguise PHP web shells or executable binaries as images.
 
-ZCore's **`SafeMimeTypeValidator`** reads the first 8192 header bytes to evaluate actual file signatures and detect stored XSS / script vectors:
+ZCore's **`SafeMimeTypeValidator`** scans the entire uploaded stream in overlapped 64 KB chunks (`65,536` bytes with a `512`-byte overlap) to evaluate actual file signatures (including `RIFF....WEBP`) and detect stored XSS / script vectors across chunk boundaries:
 
 <Mermaid chart="graph TB
-    File[Uploaded Binary Stream] --> Read[Read First 8192 Header Bytes]
+    File[Uploaded Binary Stream] --> Read[Scan Full Stream in Overlapped 64KB Chunks]
     Read --> HeaderCheck{Blocked Binary Header? MZ, #!/, or \x7fELF}
     HeaderCheck -- Yes --> CriticalBin[Raise ValidationError: Executable Binary Forbidden]
     HeaderCheck -- No --> ScriptCheck{Contains Active Script/XSS Pattern?}
     ScriptCheck -- Yes --> CriticalScript[Raise ValidationError: Scripts & Injections Forbidden]
-    ScriptCheck -- No --> Magic[Compare against SIGNATURES Dictionary]
+    ScriptCheck -- No --> Magic[Verify Magic Bytes & RIFF..WEBP / Guard Extension Spoofing]
     Magic -- Match Found --> Allowed{Is MIME in allowed_mimes?}
     Allowed -- Yes --> Save[Allow Upload to Disk]
     Allowed -- No --> Reject[Raise ValidationError: MIME Not Allowed]"/>
 
 ### Executable & Stored XSS Injection Firewall
-Even before checking legitimate magic bytes, `SafeMimeTypeValidator` inspects the initial byte sample against binary headers and active script injection patterns:
+Even before checking legitimate magic bytes, `SafeMimeTypeValidator` inspects the leading header and scans the entire overlapped 64 KB stream against binary headers, active script injection patterns, and MIME spoofing:
 * **Executable Binary Headers:** Windows PE (`MZ`), Unix Shebang (`#!/`), and Linux ELF (`\x7fELF`) binaries.
 * **PHP Script Blocks:** `<?php`
 * **HTML/JavaScript Injections:** `<script`, `javascript:`, `vbscript:`, `data:text/html`, `<!doctype html`, `<html`
 * **Embedded Vectors & Handlers:** `<iframe>`, `<object>`, `<embed>`, `onload=`, `onerror=`, `onclick=`, `xlink:href=javascript:`
+* **Null-Byte & Extension Spoofing Defense:** Blocks `0x00` null bytes in `text/*` uploads, validates `RIFF....WEBP` containers alongside `SIGNATURES`, and refuses extension-based fallback guesses for signature-backed formats (`SIGNATURE_VERIFIED_MIMES`) when magic bytes do not match.
 
 If any of these signatures are present, ZCore immediately logs a critical security alert and rejects the request.
 
@@ -89,6 +90,6 @@ secure_filename = f"{uuid.uuid4().hex}{ext}"
 ```
 
 <Callout type="info" emoji="⚡">
-  **Asynchronous Disk Streaming:**
-  Once validated, files are written asynchronously using `aiofiles` in 1 MB chunks, keeping the event loop responsive during concurrent uploads, and returning normalized web URLs prefixed with `STORAGE_URL_PREFIX`.
+  **Non-Blocking Validation & Asynchronous Disk Streaming:**
+  `LocalStorageProvider` defaults `base_path` and `url_prefix` to `settings.STORAGE_PATH` and `settings.STORAGE_URL_PREFIX` when omitted, executes synchronous validators in a worker thread (`anyio.to_thread.run_sync`), and writes validated files asynchronously using `aiofiles` in 1 MB chunks—keeping the event loop responsive during concurrent uploads while returning normalized web URLs.
 </Callout>

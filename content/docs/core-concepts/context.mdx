@@ -18,10 +18,10 @@ ZCore solves this using `SettingsProxy`.
 
 <Callout type="info" emoji="⚙️">
   **Under the Hood:** When you execute `from zcore import settings`, you are not importing a static instance. You are importing a lightweight `SettingsProxy` object. 
-  This proxy intercepts all attribute lookups (via `__getattr__`) and dynamically resolves the active `Settings` singleton from the `IoCContainer` **only when an attribute is actually accessed**.
+  This proxy intercepts attribute access, mutation, deletion, and introspection (`__getattr__`, `__setattr__`, `__delattr__`, and `__dir__`) and dynamically forwards them to the active `Settings` singleton resolved from the `IoCContainer` **only when accessed**.
 </Callout>
 
-This guarantees that `settings.DATABASE.url`, `settings.DATABASE_URL`, or `settings.SECRET_KEY` can be safely imported anywhere in your codebase without premature execution.
+This guarantees that `settings.DATABASE.url`, `settings.DATABASE_URL`, or `settings.SECRET_KEY` can be safely imported anywhere in your codebase without premature execution. Additionally, `Settings.__init__()` checks `os.getenv("ENV_FILE")` dynamically at instantiation time (unless `_env_file` is explicitly passed), enabling seamless environment file switching via `ENV_FILE` or `zc run --env-file`.
 
 ### Structured Settings Schemas & Subsystems
 Settings in ZCore are structured into dedicated sub-models and framework-wide parameters:
@@ -82,7 +82,7 @@ FastAPI processes thousands of concurrent async requests within a single event l
 ZCore provides **`ZContext`** (`ctx`), an asynchronous execution context store built directly on Python's native `contextvars`.
 
 ### How Contextvars Work in ZCore
-1. When an HTTP connection hits `RequestLogMiddleware`, ZCore calls `ctx.initialize()`, creating an isolated memory dictionary tied to that specific coroutine execution tree.
+1. When an HTTP connection hits `RequestLogMiddleware`, ZCore calls `ctx.initialize()`, creating an isolated memory dictionary tied to that specific coroutine execution tree (seeded from an empty dict or any ambient baseline registered via `ZContext.seed_ambient()` and later reverted with `ZContext.reset_ambient()`).
 2. During the request lifecycle, authentication and authorization layers attach state to `ctx`.
 3. When the HTTP response finishes, `ctx.reset(token)` is triggered in a `finally` block, releasing the memory cleanly.
 

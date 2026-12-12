@@ -17,7 +17,7 @@ Out-of-sync environment templates (`.env.example`) are a frequent source of depl
 ### How `zc genenv` Works
 1. Imports your application package context (`main.py`).
 2. Evaluates all registered subclasses of `Settings` via `Settings.__subclasses__()` and selects the active schema configuration.
-3. Iterates over Pydantic's `model_fields`, formats default values, and writes a clean `.env.example` file.
+3. Iterates over Pydantic's `model_fields`, formats default values—automatically emitting nested `BaseModel` fields (e.g., `DATABASE`, `LOGGING`) and `None`/unset fields as commented placeholders (e.g., `# DATABASE=`)—and writes a clean `.env.example` file.
 
 ```bash
 # Generate .env.example based on your active AppSettings class
@@ -38,7 +38,7 @@ ZCore provides an intelligent development and production server runner that reso
 ### Architecture & Precedence Resolution
 When executing `zc run [app]`, the CLI runner executes the following lifecycle:
 
-1. **Environment File Parsing:** Reads key-value pairs safely from `.env` (or custom file via `--env-file`), resolving `APP_MODULE`, `UVICORN_APP`, `HOST`, `PORT`, `RELOAD`, `DEBUG`, `WORKERS`, and `LOG_LEVEL`.
+1. **Environment File Parsing & Forwarding:** Reads key-value pairs safely from `.env` (or a custom file via `--env-file` / `ENV_FILE`), resolving `APP_MODULE`, `UVICORN_APP`, `HOST`, `PORT`, `RELOAD`, `DEBUG`, `WORKERS`, and `LOG_LEVEL`, and automatically forwards `ENV_FILE` to the Uvicorn child process environment when specified.
 2. **CLI Override Enforcement:** Explicit flags (e.g. `--host 0.0.0.0 --port 8080`) take immediate precedence over `.env` variables and defaults (`127.0.0.1:8000`).
 3. **Smart Multi-Worker Protection:** When `--workers` is set to greater than `1` (or specified in `.env`), live code reloading (`--reload`) is **automatically disabled** to prevent worker race conditions.
 4. **Transparent Uvicorn Passthrough:** The CLI uses `parse_known_args()` to capture any arbitrary Uvicorn flags (such as `--proxy-headers`, `--ssl-keyfile`, or `--forwarded-allow-ips`) and forwards them directly to the underlying server process.

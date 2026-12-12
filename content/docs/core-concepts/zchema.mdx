@@ -38,7 +38,7 @@ Maintaining distinct Pydantic models for different user roles (e.g., `TaskCreate
 2. **Output Serialization (Data Leakage Prevention):**
    By wrapping `@model_serializer(mode="wrap")`, `Zchema` intercepts the serialized dictionary before it is rendered to JSON. It recursively traverses nested dictionaries and lists to purge any restricted attributes.
 3. **JSON Schema Generation (OpenAPI & Dynamic Forms):**
-   By overriding `__get_pydantic_json_schema__`, `Zchema` dynamically alters the generated Draft-7 JSON Schema. Forbidden fields are stripped from both the `properties` definition and the `required` validation array.
+   By overriding `__get_pydantic_json_schema__`, `Zchema` dynamically alters the generated Draft-7 JSON Schema—resolving `$defs`/`$ref` references with cycle protection (`visited_refs`), traversing `anyOf`/`oneOf`/`allOf`, `items`, and `additionalProperties`, and stripping forbidden fields from both `properties` and `required`.
 
 ### Guest Masking (`__private__`) & Performance Early-Exit
 
@@ -76,6 +76,7 @@ class TaskResponse(Zchema):
 * **Global Domain Restrictions:** If `restricted_fields` contains `"tasks.salary"`, `Zchema` strips `salary` across all actions (create, update, view).
 * **Recursive Nested Restrictions:** If `restricted_fields` contains `"tasks.view.assignee.email"`, `Zchema` traverses the nested `assignee` dictionary/list and prunes only the `email` key.
 * **Full-Model Masking (Wildcard):** If `restricted_fields` contains `"tasks.view"` or `"tasks"`, `Zchema` prunes the entire model (`*`), returning an empty representation.
+* **Case-Insensitive Matching:** Field and restriction path resolution operates case-insensitively across schema definitions, inbound payloads, serialized responses, and JSON Schema properties.
 
 <Callout type="info" emoji="🛣️">
   **Action Context:** `ZCoreAPIRoute` automatically populates `ctx.set("action", "view" | "create" | "update" | "delete")` based on the active HTTP method or custom OpenAPI route metadata.
@@ -95,7 +96,7 @@ Instead of intercepting arbitrary query parameters, `BaseRouter` exposes a dedic
 3. Under the hood, it executes `target_schema.model_json_schema()` inside an isolated `with ctx.scope(action=normalized_action)` block, guaranteeing that action-scoped restriction rules (e.g. `tasks.create.password`) are evaluated accurately against the target schema.
 
 ### Action Context & HTTP Cache Invalidation (`Vary` Header)
-`ZCoreAPIRoute` automatically binds the active operational action to `ctx.action` on every HTTP request. Additionally, if an endpoint returns data where restricted fields have been pruned, `ZCoreAPIRoute` automatically appends:
+`ZCoreAPIRoute` automatically binds the active operational action in context (readable via `ctx.get("action")`) on every HTTP request. Additionally, if an endpoint returns data where restricted fields have been pruned—either via `ctx.restricted_fields` or guest masking with `__private__` (which flags `ctx.set("_schema_pruned", True)`)—`ZCoreAPIRoute` automatically appends:
 
 ```http
 Vary: Authorization, Cookie

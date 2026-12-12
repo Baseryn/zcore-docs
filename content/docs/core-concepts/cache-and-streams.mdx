@@ -25,7 +25,7 @@ ZCore provides unified infrastructure for high-speed distributed data access and
 
 <Callout type="warn" emoji="🛡️">
   **Graceful Network Degradation:**
-  If a network partition or Redis outage occurs mid-request, ZCore catches the connection error, logs the diagnostic warning, and immediately serves/stores the record in the local, thread-safe in-memory **`TTLLRUCache`**. When Redis recovers, operations automatically route back to distributed caching without restarting the application.
+  If Redis is unconfigured or a network partition/outage occurs mid-request, ZCore catches the connection error, logs the diagnostic warning, and immediately serves/stores the record in the local, thread-safe in-memory **`TTLLRUCache`**. When Redis is connected and responds without error—even on a cache miss (`None`)—`BaseCache.get()` does **not** fall back to `TTLLRUCache`, preventing stale local entries from shadowing authoritative Redis misses or expirations. Once Redis recovers, operations automatically route back to distributed caching without restarting the application.
 </Callout>
 
 ### Dynamic Framework Boundaries
@@ -43,13 +43,13 @@ You can supply `target_type=TaskResponse` to `cache.get()`. ZCore automatically 
 task: TaskResponse | None = await cache.get("task_123", target_type=TaskResponse)
 ```
 
-### Thread-Safe Garbage Collection (`weakref.WeakSet` & Double-Checked Locking)
+### Thread-Safe Garbage Collection (`weakref.WeakSet` & Lock Synchronization)
 `TTLLRUCache` instances are registered in a global `weakref.WeakSet`. This allows the background asynchronous eviction loop (`_start_eviction_loop`) to sweep expired keys across all active caches at intervals defined by `settings.CACHE_EVICTION_INTERVAL` without creating circular memory references or preventing clean garbage collection.
 
-To guarantee thread safety across multi-threaded workers (e.g., AnyIO worker threads, background executors, or parallel test suites), task lifecycle management employs the **Double-Checked Locking** pattern via `threading.Lock()`:
+To guarantee thread safety across multi-threaded workers (e.g., AnyIO worker threads, background executors, or parallel test suites), task lifecycle management synchronizes directly via `threading.Lock()` (`_eviction_lock`):
 
-* **Task Scheduling (`_ensure_eviction_task`):** Evaluates `_eviction_task is None` before acquiring the module lock, and verifies it again inside the synchronized block. This prevents concurrent execution threads from spawning duplicate background tasks or creating repeated memory sweep loops.
-* **Clean Teardown (`close_cache`):** Atomically extracts and nullifies `_eviction_task` within the lock before awaiting its cancellation, preventing race conditions during graceful application shutdown.
+* **Task Scheduling (`_ensure_eviction_task`):** Acquires `_eviction_lock` directly and checks `_eviction_task is None`, `_eviction_task.done()`, and event-loop affinity (`_eviction_task.get_loop() is not loop`) before spawning the background task. This prevents concurrent threads from launching duplicate sweep loops while cleanly recreating the task if the active event loop changes.
+* **Clean Teardown (`close_cache`):** Atomically extracts and nullifies `_eviction_task` within `_eviction_lock` before awaiting its cancellation on the matching running event loop, preventing race conditions during graceful application shutdown.
 
 ---
 
@@ -58,14 +58,14 @@ To guarantee thread safety across multi-threaded workers (e.g., AnyIO worker thr
 For real-time features like WebSockets, Server-Sent Events (SSE), and live notifications, ZCore provides the **`StreamManager`**.
 
 ### Cluster-Wide Message Propagation
-`StreamManager` connects to Redis PubSub using pattern subscription (`stream:user:*`). When any worker node in your cluster publishes an event to a user, all nodes receive the frame and route it to the active local queues for that user.
+`StreamManager` accepts an optional `channel_prefix` (defaulting to `"stream:user"`) and connects to Redis PubSub using pattern subscription (`stream:user:*`). When any worker node in your cluster publishes an event to a user, all nodes receive the frame and route it to the active local queues for that user.
 
 ```python
 # Stream Manager Subscription Lifecycle (e.g., in an SSE or WebSocket route)
 from fastapi.responses import StreamingResponse
 from zcore.web import StreamManager
 
-stream_manager = StreamManager()
+stream_manager = StreamManager(channel_prefix="stream:user")
 
 @router.get("/tasks/stream/{user_id}")
 async def stream_user_events(user_id: str):  # Accepts polymorphic user IDs (UUID, int, or str)
@@ -83,7 +83,7 @@ async def stream_user_events(user_id: str):  # Accepts polymorphic user IDs (UUI
 Each connected client listener is allocated a bounded `asyncio.Queue` whose capacity is resolved dynamically from `settings.STREAM_QUEUE_MAXSIZE` (default: **100 items**):
 
 * If a publisher pushes events faster than a client can consume them and the queue reaches capacity, `StreamManager` catches `asyncio.QueueFull`.
-* It immediately unregisters and drops the overflowing queue, safeguarding node memory against buffer bloat and memory exhaustion.
+* Instead of unregistering the subscriber's queue, it evicts the oldest unread message (`queue.get_nowait()`) and enqueues the latest event (ring-buffer behavior), preserving the live stream while safeguarding node memory against buffer bloat.
 
 <Callout type="info" emoji="⚡">
   **Standalone Mode:** If Redis is uninitialized, `StreamManager` routes events directly through local memory queues, allowing real-time features to function in single-node development environments out of the box.

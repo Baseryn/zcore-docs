@@ -70,11 +70,11 @@ ZCore does not couple your application to a rigid user table. Instead, **`BaseAu
     Bind --> Done[Proceed to Route Handler]"/>
 
 ### Dynamic User Cache Lifespan (`AUTH_CACHE_TTL`)
-`BaseAuth` caches resolved user sessions to eliminate redundant database queries on every authenticated request. The cache expiration time is dynamically resolved from `settings.AUTH_CACHE_TTL` (default: **300 seconds** / 5 minutes) or can be passed explicitly via `cache_ttl` in the constructor.
+`BaseAuth` caches resolved user sessions to eliminate redundant database queries on every authenticated request. The cache expiration time is dynamically resolved from `settings.AUTH_CACHE_TTL` (default: **300 seconds** / 5 minutes) or can be passed explicitly via `cache_ttl` in the constructor. To immediately evict a cached user entry (for instance, after role changes or deactivation), call `await auth.invalidate_cache(identity)`.
 
 ### Custom Authentication Implementation
 
-`UserProtocol` models user characteristics flexibly: `id` is typed as `Any`, seamlessly supporting auto-incrementing integers, UUIDs, or external strings:
+`UserProtocol` models user characteristics flexibly: `id` is typed as `Any`, seamlessly supporting auto-incrementing integers (including `0` as a valid identity), UUIDs, or external strings:
 
 ```python
 # auth.py
@@ -99,6 +99,8 @@ class CustomAuth(BaseAuth[AppUser]):
         db_user = await user_repo.get_by_username(identity)
         return AppUser.model_validate(db_user) if db_user else None
 ```
+
+`BaseAuth` binds both `model_fields` and Pydantic `@computed_field` properties (such as a computed `all_restricted_fields` property) from the validated `user_schema` directly onto `ZContext`, while skipping reserved internal keys (`action`, `_schema_pruned`).
 
 ### Optional Authentication & Guest Support (`auto_error=False`)
 
