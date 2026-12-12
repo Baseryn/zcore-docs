@@ -76,21 +76,21 @@ The Kernel integrates natively with FastAPI's `lifespan` context manager (`FastA
 3. Runs `after_startup()` for all plugins in dependency order.
 
 ### Shutdown Sequence (Strictly Reversed Order)
-Upon application termination, the Kernel executes `on_shutdown()` in **reverse topological order**. 
+Upon application termination (or if startup fails midway), the Kernel tracks `started_plugins` (those whose `on_startup()` completed) and executes `on_shutdown()` in **reverse topological order** strictly for the plugins that actually started.
 
 If `AuthPlugin` started before `TasksPlugin`, then `TasksPlugin` will shut down **before** `AuthPlugin`. This prevents orphaned state transitions or database errors if `TasksPlugin` attempts to write audit logs during shutdown.
 
-Once all plugins have safely completed their shutdown hooks, the Kernel automatically releases framework resources by closing active cache connections (`close_cache()`) and disposing the database engine pool (`db_manager.close()`).
+Each `plugin.on_shutdown()` invocation, along with the automatic release of framework resources—closing active cache connections (`close_cache()`) and disposing the database engine pool (`db_manager.close()`)—is wrapped in fault-isolated `try/except` handling so a failure in one teardown step is logged without blocking subsequent cleanup routines.
 
 ---
 
 ## 4. Centralized Event Dispatching
 
-During `kernel.setup(app)`, the Kernel automatically registers its active `EventDispatcher` instance as a global Singleton in the `IoCContainer`:
+During `kernel.setup(app)`, the Kernel registers its active `EventDispatcher` instance as a global Singleton in the `IoCContainer` **before** invoking `plugin.setup(app)` on any sorted plugin:
 
 ```python
-# Kernel registers the singleton internally:
+# Kernel registers the singleton before running plugin.setup(app):
 container.register_singleton(EventDispatcher, self.dispatcher)
 ```
 
-This decouples your application layers: any service or repository can inject `EventDispatcher` and publish domain events without holding direct references to listening modules.
+This guarantees plugins can immediately resolve `EventDispatcher` and register `@on_event` listeners directly inside their `setup(app)` method, while keeping services and repositories decoupled from listening modules.

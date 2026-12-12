@@ -95,5 +95,5 @@ ZCore's `EventDispatcher` enables completely decoupled communication between dom
 </Steps>
 
 <Callout type="info" emoji="🛡️">
-  **Concurrent & Resilient:** All asynchronous handlers listening to the same event channel execute concurrently via `asyncio.gather`. If one listener raises an error, it is caught and logged without aborting other listeners.
+  **Sequential by Default & Resilient:** By default (`concurrent_dispatch=False`), handlers execute sequentially in registration order to preserve scoped `AsyncSession` safety. When parallel execution via `asyncio.gather` is needed, enable `EventDispatcher(concurrent_dispatch=True)` or pass `await dispatcher.dispatch(..., concurrent=True)`. In either mode, if a listener raises an error, it is caught and logged without aborting other listeners.
 </Callout>

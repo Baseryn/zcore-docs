@@ -4,7 +4,6 @@ description: API reference for ZCoreAPIRoute, request body caching, and dynamic 
 icon: GitBranch
 ---
 
-import { TypeTable } from 'fumadocs-ui/components/type-table';
 import { Callout } from 'fumadocs-ui/components/callout';
 
 `ZCoreAPIRoute` extends FastAPI's standard `APIRoute`. It configures routes to use `ZCoreJSONResponse`, binds operational action contexts, and manages HTTP `Vary` caching headers for restricted fields.
@@ -22,35 +21,18 @@ class ZCoreAPIRoute(APIRoute):
 
 ---
 
-## Attributes
-
-<TypeTable
-  type={{
-    expose_schema: {
-      type: 'bool',
-      description: 'Determines if the route intercepts ?schema=true requests (derived from openapi_extra["expose_schema"]).',
-    },
-    target_model: {
-      type: 'type[BaseModel] | None',
-      description: 'The resolved target Pydantic schema model used for dynamic schema generation.',
-    }
-  }}
-/>
-
----
-
 ## Execution Flow & Lifecycle Interception
 
 <Callout type="info" emoji="⚙️">
   **Route Execution Pipeline:**
   1. **Unified Response Class Swap:** If `response_class` is standard `JSONResponse`, it is swapped to `ZCoreJSONResponse` to use the unified serialization pipeline (`json_dumps`).
   2. **Context Action Binding:** Resolves the operational action (from `openapi_extra["action"]` or falling back to HTTP method mapping) and binds it to context via `ctx.set("action", custom_action)`.
-  3. **CDN Cache Protection (`Vary` Header):** If `ctx.restricted_fields` are active on a JSON response, `ZCoreAPIRoute` automatically appends `Vary: Authorization, Cookie` to prevent intermediate proxies or CDN caches from serving masked responses to unrestricted users.
+  3. **CDN Cache Protection (`Vary` Header):** If `ctx.restricted_fields` or `ctx.get("_schema_pruned")` is active on an `application/json` response—including guest responses pruned solely via `__private__`—`ZCoreAPIRoute` automatically appends `Vary: Authorization, Cookie` to prevent intermediate proxies or CDN caches from serving masked responses to unrestricted users.
 </Callout>
 
 ---
 
-## Helper Classes & Functions
+## Helper Classes
 
 ### `ZCoreRequest`
 
@@ -76,10 +58,3 @@ class ZCoreJSONResponse(JSONResponse):
     def render(self, content: Any) -> bytes:
         return json_dumps(content).encode("utf-8")
 ```
-
-### Schema Discovery Helpers
-
-These utility functions inspect FastAPI route signatures to locate the target Pydantic models:
-
-* **`find_input_schema(dependant: Any) -> type[BaseModel] | None`:** Analyzes route body parameters on `POST`, `PUT`, and `PATCH` endpoints to resolve creation/update input models.
-* **`find_output_schema(response_model: Any) -> type[BaseModel] | None`:** Recursively unpacks generic types (like `ResponseWrapper[list[TaskResponse]]`) on `GET` endpoints to extract the underlying response model.

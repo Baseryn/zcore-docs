@@ -99,7 +99,7 @@ async def commit(self) -> None: ...
 
 ### `rollback`
 
-Rolls back the database session, clears all pending domain events, and resets the transaction depth.
+Rolls back the active savepoint (in nested scopes) or the root database session, discarding only the scoped events in a nested rollback or clearing all pending domain events at the root.
 
 ```python
 async def rollback(self) -> None: ...
@@ -109,7 +109,7 @@ async def rollback(self) -> None: ...
   type={{
     returns: {
       type: 'None',
-      description: 'Rolls back the active session, resets uow_depth, and clears the _pending_events buffer.',
+      description: 'Marks the active scope as rolled back; rolls back the active nested savepoint (truncating only its scoped events) or, at the root boundary, rolls back the session and clears _pending_events.',
     }
   }}
 />
@@ -118,7 +118,7 @@ async def rollback(self) -> None: ...
 
 ## Context Manager Protocol
 
-`UnitOfWork` is designed to be used via `async with`. Entering the context increments `session.info["uow_depth"]` and marks the session with `session.info["uow_managed"] = True` to coordinate with `BaseService._safe_commit()`:
+`UnitOfWork` is designed to be used via `async with`. Entering the context (`__aenter__`) increments `session.info["uow_depth"]`, marks `session.info["uow_managed"] = True` to coordinate with `BaseService._safe_commit()`, and—when entering a nested scope (`depth > 1`)—opens a database savepoint (`await session.begin_nested()`) paired with an event checkpoint:
 
 ```python
 from zcore import UnitOfWork, EventDispatcher
@@ -133,4 +133,4 @@ async def checkout(order_repo, inventory_repo, dispatcher: EventDispatcher, orde
         uow.register_event("order.completed", {"order_id": str(order.id)})
 ```
 
-Upon block exit (`__aexit__`), `UnitOfWork` decrements `uow_depth`. If an exception occurred, it rolls back the entire session and discards all buffered events. If exiting the root boundary (`depth == 0`), it executes the final database commit and dispatches all accumulated events concurrently.
+Upon block exit (`__aexit__`), `UnitOfWork` decrements `uow_depth`. Inside a nested scope (`depth > 1`), an exception or explicit `await uow.rollback()` rolls back only that scope's savepoint and discards only the events registered since its checkpoint—keeping the outer transaction and earlier buffered events intact if handled by the caller—while a clean exit commits/releases the savepoint. At the root boundary (`depth == 0`), an unhandled exception rolls back the entire session and purges all buffered events; if `await uow.rollback()` was explicitly invoked inside the `async with` block, `commit()` is skipped on exit; otherwise it executes the final database commit and dispatches all accumulated events sequentially (by default).

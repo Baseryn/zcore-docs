@@ -7,7 +7,7 @@ icon: Bell
 import { TypeTable } from 'fumadocs-ui/components/type-table';
 import { Callout } from 'fumadocs-ui/components/callout';
 
-The `EventDispatcher` coordinates event subscriptions and concurrent asynchronous execution. It allows decoupled application services to communicate via event channels without holding direct references to each other.
+The `EventDispatcher` coordinates event subscriptions and asynchronous execution (sequential by default to preserve scoped `AsyncSession` safety, with optional concurrent dispatch). It allows decoupled application services to communicate via event channels without holding direct references to each other.
 
 ## Class Definition & Decorator
 
@@ -45,7 +45,7 @@ def on_event(event_name: str) -> Callable[[Any], Any]: ...
 
 ```python
 class EventDispatcher:
-    def __init__(self) -> None:
+    def __init__(self, concurrent_dispatch: bool = False) -> None:
         ...
 ```
 
@@ -83,14 +83,15 @@ def register_listeners(self, cls: Type[Any], container: Any) -> None: ...
 
 ### `dispatch`
 
-Asynchronously dispatches an event, executing all registered handlers concurrently.
+Asynchronously dispatches an event, executing registered handlers sequentially in registration order by default (or concurrently via `asyncio.gather` when enabled).
 
 ```python
 async def dispatch(
-    self, 
-    event_name: str, 
-    *args: Any, 
-    **kwargs: Any
+    self,
+    event_name: str,
+    *args: Any,
+    concurrent: bool | None = None,
+    **kwargs: Any,
 ) -> list[Any]: ...
 ```
 
@@ -104,6 +105,11 @@ async def dispatch(
       type: 'Any',
       description: 'Positional arguments forwarded directly to subscriber handlers.',
     },
+    concurrent: {
+      type: 'bool | None',
+      default: 'None',
+      description: 'Optional per-dispatch override for concurrent async execution. Defaults to self.concurrent_dispatch.',
+    },
     '**kwargs': {
       type: 'Any',
       description: 'Keyword arguments forwarded directly to subscriber handlers.',
@@ -116,10 +122,11 @@ async def dispatch(
 />
 
 <Callout type="info" emoji="🛡️">
-  **Concurrent Execution & Error Isolation:**
-  * Asynchronous coroutines are gathered using `asyncio.gather(*tasks, return_exceptions=True)`.
+  **Sequential Default, Concurrent Option & Error Isolation:**
+  * **Sequential by Default (`concurrent_dispatch=False`):** Handlers execute sequentially in registration order so multiple async listeners sharing a scoped `AsyncSession` never collide.
+  * **Optional Concurrent Mode:** Pass `concurrent_dispatch=True` to `EventDispatcher(...)` or `concurrent=True` to `dispatch(...)` to gather asynchronous coroutines via `asyncio.gather(*tasks, return_exceptions=True)`.
   * Synchronous subscriber functions are executed inline safely.
-  * If an individual handler raises an unhandled exception, `EventDispatcher` logs the error with full traceback diagnostics, preventing a single failing subscriber from crashing other handlers or breaking the caller.
+  * If an individual handler raises an unhandled exception, `EventDispatcher` logs the error with full diagnostics, preventing a single failing subscriber from crashing other handlers or breaking the caller.
 </Callout>
 
 ### `subscribe`

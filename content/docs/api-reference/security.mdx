@@ -23,7 +23,26 @@ class Security:
 
 ## Password Hashing Methods (Argon2id)
 
-ZCore configures `argon2-cffi` with dynamic hardware parameter tuning (`memory_cost`, `time_cost`, `parallelism`) from the active `Settings`.
+ZCore configures `argon2-cffi` dynamically via `get_password_hasher()`, reading `ARGON2_MEMORY_COST` (default: `65536`), `ARGON2_TIME_COST` (default: `3`), and `ARGON2_PARALLELISM` (default: `4`) from the active `Settings` and caching the resulting `PasswordHasher` per parameter tuple (`lru_cache`).
+
+### `get_password_hasher`
+
+Resolves and returns the cached Argon2id `PasswordHasher` configured from current framework settings.
+
+```python
+from zcore.security.security import get_password_hasher
+
+def get_password_hasher() -> PasswordHasher: ...
+```
+
+<TypeTable
+  type={{
+    returns: {
+      type: 'PasswordHasher',
+      description: 'Cached Argon2id PasswordHasher configured from ARGON2_MEMORY_COST, ARGON2_TIME_COST, and ARGON2_PARALLELISM.',
+    }
+  }}
+/>
 
 ### `hash_password`
 
@@ -76,6 +95,8 @@ def verify_password(plain_password: str, hashed_password: str) -> bool: ...
 ---
 
 ## JWT Methods
+
+`Security` supports both asymmetric key pairs and symmetric secrets via `_get_signing_keys()`. When both `settings.JWT_PRIVATE_KEY` and `settings.JWT_PUBLIC_KEY` are configured, `create_jwt` signs tokens using `JWT_PRIVATE_KEY` and `decode_jwt` verifies signatures using `JWT_PUBLIC_KEY` with `settings.ALGORITHM` (e.g., `RS256` or `ES256`). Otherwise, both operations fall back to symmetric signing and verification with `settings.SECRET_KEY`.
 
 ### `create_jwt`
 

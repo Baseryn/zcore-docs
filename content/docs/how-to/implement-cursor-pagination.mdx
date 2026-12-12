@@ -87,9 +87,9 @@ For high-throughput datasets or infinite-scroll feeds, offset pagination causes 
 <Callout type="info" emoji="⚡">
   **Advanced Keyset Engine & Type Coercion:**
   * **Dynamic PK & Column Inspection:** `CursorPagination` automatically inspects your model's primary key (supporting `uuid.UUID`, `int`, and strings) and supports per-request `cursor_field` and `order` (`asc` or `desc`).
-  * **Compound Boundary Evaluation:** When sorting on non-PK columns, ZCore applies a two-tier keyset predicate to prevent record collisions across identical values:
-    * `DESC`: `(col < val) OR (col == val AND pk < last_pk)`
-    * `ASC`: `(col > val) OR (col == val AND pk > last_pk)`
+  * **Compound & Multi-Column Ordering:** When sorting on non-PK columns or preserving existing multi-column `order_by` clauses, ZCore encodes extra sort coordinates in `values` inside the cursor and appends primary key columns as tie-breakers (`DESC`: `(col < val) OR (col == val AND pk < last_pk)`, `ASC`: `(col > val) OR (col == val AND pk > last_pk)`).
+  * **Full Composite Primary Key Support:** `AbstractRepository.cursor_field` returns `None` for composite primary key models so `CursorPagination` natively performs multi-column PK keyset pagination using a `pks` dictionary in the Base64 cursor payload.
+  * **Dialect-Aware `NULL` Handling:** Enforces deterministic `NULLS LAST` ordering and boundary predicates across SQL dialects, including tailored `NULL` comparison handling for MySQL/MariaDB.
+  * **Restricted-Field Security & Redaction:** Rejects client-supplied `cursor_field` targets present in `ctx.restricted_fields` with `ForbiddenError`, and redacts internally sorted restricted column values from client cursor tokens—resolving those boundary values securely server-side by primary key.
   * **Driver-Safe Type Coercion:** Fully coerces ISO strings to SQLAlchemy `Date` (via `sqlalchemy.sql.sqltypes.Date` and date fragment extraction, preventing PostgreSQL `asyncpg` type mismatch errors), `DateTime`, `UUID`, `int`, `float`, and serializes `Decimal` types cleanly into the Base64 token.
-  * **Composite Key Fail-Fast Guard:** On models with composite primary keys, accessing the default `cursor_field` raises an explicit `AttributeError` unless a specific coordinate field is configured on the repository or passed via search sort criteria.
 </Callout>

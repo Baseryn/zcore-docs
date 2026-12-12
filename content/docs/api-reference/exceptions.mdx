@@ -160,7 +160,7 @@ Intercepts any `AppException`, logs structured diagnostics via `structlog`, and 
 Intercepts `RequestValidationError` (422 errors) raised by FastAPI/Pydantic on invalid request bodies or query parameters. Sanitizes nested error tuples into readable dot-separated paths.
 
 ### 3. `http_exception_handler`
-Intercepts `StarletteHTTPException` instances, mapping custom headers and exception details cleanly into the error envelope.
+Intercepts `StarletteHTTPException` instances, mapping custom headers and exception details cleanly into the error envelope (or returning an empty bodyless `Response` preserving `exc.headers` for status codes `204` and `304`).
 
 ### 4. `response_validation_exception_handler`
 Intercepts internal `ResponseValidationError` (500 errors). Masks sensitive schema details in production, revealing granular errors only when `settings.DEBUG = True`.

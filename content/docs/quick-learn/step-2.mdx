@@ -56,9 +56,9 @@ ZCore does not hide SQLAlchemy; it orchestrates it. In this step, we will initia
 
     ```dotenv
     # .env
-    LOG_SQL_QUERIES=True                # Enable logging all SQL queries
-    # OR keep it False and set a slow-query threshold:
-    # SLOW_QUERY_THRESHOLD_MS=100.0     # Only log queries exceeding 100ms
+    LOG_SQL_QUERIES=True                           # Enable logging all SQL queries
+    # OR keep it False and set a slow-query threshold via the nested LOGGING field:
+    # LOGGING='{"slow_query_threshold_ms": 100.0}' # Only log queries exceeding 100ms
     ```
 
     When query logging is enabled, your logs will look like this:

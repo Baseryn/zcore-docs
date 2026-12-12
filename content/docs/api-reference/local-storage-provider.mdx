@@ -12,15 +12,14 @@ import { Callout } from 'fumadocs-ui/components/callout';
 ## Class Definition
 
 ```python
-from typing import Optional, List
 from zcore.storage import LocalStorageProvider, StorageProvider, BaseStorageValidator
 
 class LocalStorageProvider(StorageProvider):
     def __init__(
-        self, 
-        base_path: str = "./storage", 
-        url_prefix: str = "/storage", 
-        validators: Optional[List[BaseStorageValidator]] = None
+        self,
+        base_path: str | None = None,
+        url_prefix: str | None = None,
+        validators: list[BaseStorageValidator] | None = None,
     ) -> None:
         ...
 ```
@@ -32,18 +31,18 @@ class LocalStorageProvider(StorageProvider):
 <TypeTable
   type={{
     base_path: {
-      type: 'str',
-      default: '"./storage"',
-      description: 'The root directory reserved for file uploads.',
+      type: 'str | None',
+      default: 'None (settings.STORAGE_PATH)',
+      description: 'The root directory reserved for file uploads. Falls back dynamically to settings.STORAGE_PATH ("./storage") when None.',
     },
     url_prefix: {
-      type: 'str',
-      default: '"/storage"',
-      description: 'The normalized HTTP URL prefix mapped to exposed static assets.',
+      type: 'str | None',
+      default: 'None (settings.STORAGE_URL_PREFIX)',
+      description: 'The normalized HTTP URL prefix mapped to exposed static assets. Falls back dynamically to settings.STORAGE_URL_PREFIX ("/storage") when None.',
     },
     validators: {
-      type: 'List[BaseStorageValidator] | None',
-      default: '[]',
+      type: 'list[BaseStorageValidator] | None',
+      default: 'None',
       description: 'A list of security/validation rules (e.g., SafeMimeTypeValidator, MaxFileSizeValidator) executed against uploaded files.',
     }
   }}
@@ -55,7 +54,7 @@ class LocalStorageProvider(StorageProvider):
 
 ### `upload`
 
-Uploads an incoming file to the local directory. Runs configured validators, generates a collision-resistant UUID filename, and asynchronously streams chunks to disk.
+Uploads an incoming file to the local directory. Runs configured validators off the event loop in a worker thread via `anyio.to_thread.run_sync`, generates a collision-resistant UUID filename, and asynchronously streams chunks to disk.
 
 ```python
 async def upload(self, file: UploadFile, folder: str = "") -> str: ...

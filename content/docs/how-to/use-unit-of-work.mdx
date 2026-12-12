@@ -52,10 +52,10 @@ When multiple services or repositories must modify the database within a single 
 
     In modular applications, domain services frequently invoke one another (e.g. `CheckoutService` calling an `InventoryService`). Each service can safely wrap its persistence operations within `async with UnitOfWork(...)`:
 
-    * **Inner Scopes (`depth > 1`):** Calls to `uow.commit()` safely execute `session.flush()` to populate database IDs and apply constraints without committing the physical transaction.
+    * **Inner Scopes (`depth > 1`):** Entering a nested block opens a database savepoint (`session.begin_nested()`), and calls to `uow.commit()` safely execute `session.flush()` to populate database IDs and apply constraints without committing the physical transaction.
     * **Root Scope (`depth == 0`):** The outermost context manager boundary executes the final physical database commit.
     * **Deferred Events Buffer:** Events registered across all nested levels (`session.info['uow_events']`) are accumulated in the shared session buffer and dispatched together **only after the root transaction commits**.
-    * **Chain Rollback:** An unhandled error at any depth immediately resets `uow_depth`, cancels all pending events, and rolls back the entire transaction chain.
+    * **Savepoint Rollback Isolation:** An exception or explicit `await uow.rollback()` inside a nested scope (`depth > 1`) rolls back only that inner savepoint and discards the events registered within that scope, keeping the outer transaction and its previously buffered events intact (if the exception is caught by the caller). An unhandled failure reaching the root scope resets `uow_depth`, clears all pending events, and rolls back the entire transaction.
   </Step>
 
   <Step>
@@ -63,7 +63,7 @@ When multiple services or repositories must modify the database within a single 
 
     `UnitOfWork.register_event(event_name, payload)` prevents side-effects on transaction failures:
     * Events are queued in an internal buffer.
-    * If the database commit succeeds, all buffered events are dispatched concurrently via `EventDispatcher`.
+    * If the database commit succeeds, all buffered events are dispatched sequentially (by default) via `EventDispatcher`.
     * If a database error occurs or an exception is raised, the transaction rolls back and all pending events are discarded immediately.
   </Step>
 </Steps>

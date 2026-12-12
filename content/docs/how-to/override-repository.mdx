@@ -60,9 +60,9 @@ import { Callout } from 'fumadocs-ui/components/callout';
 
     <Callout type="info" emoji="🔑">
       **Composite Primary Keys (`self.pk` vs. `self.pks`):**
-      * `self.pk` and `self.pk_name` are convenience properties strictly for single-column primary key models.
-      * If your model uses a composite primary key (e.g., `(id, operation_date)` for partitioned tables), `self.is_composite_pk` will be `True`. Accessing `self.pk` on composite models adheres to the **Fail-Fast** design pattern and raises an immediate `AttributeError` to prevent partial-key queries.
-      * For composite models, access `self.pks` (a tuple of column attributes) or `self.pk_names` (a tuple of column name strings), such as `func.count(self.pks[0])`.
+      * `self.pk`, `self.pk_key` (Python ORM attribute key), and `self.pk_name` (physical database column name) are convenience properties strictly for single-column primary key models.
+      * If your model uses a composite primary key (e.g., `(id, operation_date)` for partitioned tables), `self.is_composite_pk` will be `True`. Accessing `self.pk`, `self.pk_key`, or `self.pk_name` on composite models adheres to the **Fail-Fast** design pattern and raises an immediate `AttributeError` to prevent partial-key queries.
+      * For composite models, access `self.pks` (a tuple of column attributes), `self.pk_keys` (a tuple of Python ORM attribute keys), or `self.pk_names` (a tuple of physical column name strings), such as `func.count(self.pks[0])`.
     </Callout>
   </Step>
 </Steps>

@@ -14,14 +14,132 @@ This page documents all notable architectural evolutions, breaking changes, secu
   **Upgrading ZCore:**
   To fetch the latest pre-release build, run:
   ```bash
-  pip install --upgrade "fastapi-zcore-framework[all]==0.1.0rc3"
+  pip install --upgrade "fastapi-zcore-framework[all]==0.1.0rc4"
   ```
 </Callout>
 
 ---
 
-<Accordions type="multiple" defaultValue={['v0.1.0-rc.3']}>
-  <Accordion id="v0.1.0-rc.3" title="v0.1.0-rc.3 (Latest Pre-release) — October 20, 2026 🚀">
+<Accordions type="multiple" defaultValue={['v0.1.0-rc.4']}>
+  <Accordion id="v0.1.0-rc.4" title="v0.1.0-rc.4 (Latest Pre-release) — December 12, 2026 🚀">
+    Welcome to **v0.1.0-rc.4 (Release Candidate 4)** of the ZCore Framework! 🚀
+
+    As we finalize verification ahead of **v1.0.0 Stable GA**, `v0.1.0-rc.4` delivers end-to-end composite and partitioned primary key orchestration across routing, search, and cursor pagination; savepoint-isolated nested `UnitOfWork` scopes; sequential-by-default `EventDispatcher` execution for scoped `AsyncSession` safety; full-stream MIME validation and Redis-authoritative caching; `TestDatabaseSandbox` isolation against `DATABASE_TEST_URL`; and comprehensive restriction enforcement across reads, writes, sorting, and dynamic `/_schema` introspection.
+
+    ### 🚀 Core Features & Architectural Advancements
+
+    #### 1. 🧩 Full Composite & Partitioned Primary Key Orchestration (`BaseRouter`, `BaseRepository`, `CursorPagination`, `SearchEngine`)
+    Completed composite and partitioned table support across every layer of the stack:
+    * **ORM Attribute Keys vs. Physical Column Names (`pk_keys`, `pk_key`):** Added `get_orm_attr_key` and `get_valid_column_keys` in `zcore.db.utils`, distinguishing Python ORM attribute keys (`self.pk_keys`, `self.pk_key`) from physical database column names (`self.pk_names`, `self.pk_name`).
+    * **Explicit Primary Key Lookup APIs (`get_by_pk`, `exist_by_pk`):** Added `get_by_pk` and `exist_by_pk` across `AbstractRepository`, `ReadRepositoryMixin`, `AbstractService`, and `ReadServiceMixin`, widened batch `ids` parameters to `Sequence[Any]`, centralized column type coercion via `coerce_column_value`, and switched query reads to `result.unique().scalars()` for safe joined eager loads.
+    * **Dual Composite & Partitioned Routing (`BaseRouter`):** Extended `BaseRouter` with `partition_keys`, `primary_pk`, and tuple `pk_type` support (`_resolve_pk_specs`, `_get_partition_keys`, `_choose_primary_pk_spec`). Composite models automatically expose both a single-segment route with optional query partition parameters (`_resolve_partial_pk_record`, raising `409 DuplicateEntity` on ambiguous partial keys) and a full composite path route.
+    * **Composite Tuple Search Filters (`FilterItem.fields`):** Added `fields: list[str]` to `FilterItem` for multi-column tuple comparisons (`in`, `not_in`, `eq`, `ne`, and `not`) compiled via `tuple_(*cols)` with automatic column type coercion.
+    * **Composite & Multi-Column `CursorPagination`:** Removed the composite PK restriction on `cursor_field` (now returning `None` for composite models). `CursorPagination` natively supports composite primary keys (`pks` payload), preserves existing multi-column `order_by` clauses (`values` payload), enforces dialect-aware `NULLS LAST` (including MySQL and MariaDB), validates `order` directions, and redacts internally sorted restricted columns (`redacted_keys`) while resolving boundary values securely server-side by PK under `scope_query`.
+
+    ```python
+    # Composite tuple search filter
+    {
+      "filters": [
+        { "fields": ["tenant_id", "id"], "op": "in", "value": [["acme", 101], ["acme", 102]] }
+      ]
+    }
+    ```
+
+    #### 2. 🛡️ Context Restriction Enforcement, Case-Insensitive `Zchema`, & Write Protection
+    * **Write-Side Restriction Filtering (`_filter_unrestricted_data`):** `BaseRepository` (`create`, `create_multi`, `update`, `update_multi`) now automatically strips fields present in `ctx.restricted_fields` from incoming Pydantic schemas before persisting.
+    * **Scoped Bulk Updates, Deletions & Restorations:** Rewrote `update_multi` to fetch scoped entities via `get_by_ids` (honoring `scope_query` and soft-delete) and honor `refresh=True`; scoped `delete_multi(force=False)` and `restore_multi` to `_get_base_query()`; updated `restore` to return `None` when a record is not soft-deleted; and standardized soft-delete timestamps on `utc_now()`.
+    * **Alias-Aware & Mid-Path Restrictions (`is_field_restricted`, `register_model_aliases`):** Registered `Zchema.__model__` aliases onto ORM models via a `WeakKeyDictionary`. `SearchEngine` validates every dot-path segment and remaining path (blocking restricted intermediate relations like `post.profile` in filters and includes), and `PageNumberPagination`/`CursorPagination` raise `ForbiddenError` when clients request sorting or cursoring on restricted fields.
+    * **Hardened `Zchema` & Resource-Scoped `/_schema`:** Made `Zchema` matching case-insensitive, copied nested dicts in `_prune_data` to avoid mutating caller mappings, expanded JSON schema pruning to resolve `$defs`/`$ref` (via `handler.resolve_ref_schema` with `visited_refs` cycle protection) alongside `anyOf`/`oneOf`/`allOf`/`items`/`additionalProperties`, and added `_schema_pruned` context tracking so `ZCoreAPIRoute` emits `Vary: Authorization, Cookie` even on guest `__private__` masking. Added `expose_restricted_meta` and `_get_resource_restricted_fields()` to filter `/_schema` metadata to the active resource.
+    * **Router Pagination & Lookup Controls:** Added `lookup_use_projection`, `search_include_count`, and `lookup_include_count` on `BaseRouter`, plus `default_size` and `max_size` overrides on both paginators. Moved upper-bound `size` clamping out of `SearchRequest`, `PageNumberParams`, and `CursorParams` validators into `SearchEngine.build_query()`, `BaseRouter`, and paginator execution.
+
+    #### 3. 🔗 Savepoint-Isolated Nested `UnitOfWork` & Sequential `EventDispatcher`
+    * **Nested Savepoint Isolation (`begin_nested()`):** `UnitOfWork` now tracks per-frame `_UoWScope` entries and opens a database savepoint (`await session.begin_nested()`) paired with an `uow_events` checkpoint whenever `depth > 1`. An error or explicit `await uow.rollback()` inside a nested scope rolls back only that savepoint and its scoped events—leaving the outer transaction intact—and explicit rollbacks prevent subsequent commits on `__aexit__`.
+    * **Sequential Dispatch by Default (`concurrent_dispatch=False`):** `EventDispatcher` now awaits listeners sequentially in registration order by default to eliminate concurrent access collisions on a shared scoped `AsyncSession`. Parallel execution via `asyncio.gather` remains opt-in via `EventDispatcher(concurrent_dispatch=True)` or `await dispatcher.dispatch(..., concurrent=True)`, with async callable object detection (`_is_async_handler`).
+
+    #### 4. 🎯 Service Target Resolution, DI Guardrails & Parameterized `@background_task`
+    * **Auto-Resolved Service Targets (`auto_resolve_target`):** `WriteServiceMixin` introduces `auto_resolve_target: bool = True`, resolving primary key targets to persisted model instances before `pre_update`, `pre_delete`, and `pre_restore` (passing the resolved model as `target`), and centralizes unmanaged error rollback in `_execute_write()` / `_safe_rollback()`.
+    * **DI Optional Scope Gating & Primitive Guards:** `IoCContainer._auto_wire` now rejects direct auto-wiring of builtin primitives (`_UNWIRABLE_BUILTINS`) and unresolved string forward references with `DIException`, while class-typed parameters with defaults (`optional_map`) are injected only when `_is_resolvable_optional()` confirms they are resolvable in the active scope.
+    * **Parameterized `@background_task`:** `@background_task` now supports both bare usage (`@background_task`) and configured usage (`@background_task(inherit_context=False, **custom_context)`), resolving type hints with `include_extras=True`.
+
+    #### 5. 🧠 Fault-Isolated `Kernel` Lifespan, `BaseAuth` & Asymmetric JWT / Argon2 Tuning
+    * **Ordered Setup & Fault-Isolated Teardown (`Kernel`):** `Kernel.setup()` now registers the `EventDispatcher` singleton *before* invoking `plugin.setup(app)`. During `lifespan()`, `started_plugins` tracks plugins whose `on_startup()` succeeded so partial startup failures still roll back started plugins in reverse order, and `on_shutdown()`, `close_cache()`, and `db_manager.close()` errors are logged in isolation without halting remaining cleanup steps.
+    * **`BaseAuth` & `Security` Enhancements:** Added `BaseAuth.invalidate_cache(identity)`, `@computed_field` / `restricted_fields` context extraction (ignoring reserved keys `action`, `_schema_pruned`), `is_active` validation on cache hits, and support for `0` as a valid identity claim. Added asymmetric `JWT_PRIVATE_KEY`/`JWT_PUBLIC_KEY` support and dynamic LRU-cached `get_password_hasher()` configured via `ARGON2_MEMORY_COST`, `ARGON2_TIME_COST`, and `ARGON2_PARALLELISM` in `Settings`.
+    * **`SettingsProxy` & Ambient `ZContext`:** Extended `SettingsProxy` with `__setattr__`, `__delattr__`, `__dir__`, `__dict__`, and `__repr__`, enabled dynamic `ENV_FILE` loading in `Settings.__init__()`, and added `ZContext.seed_ambient()` / `ZContext.reset_ambient()`.
+
+    #### 6. 📦 Full-Stream Storage Security, Redis-Authoritative Cache & Ring-Buffer Streams
+    * **Full-Stream MIME & Non-Blocking Storage (`SafeMimeTypeValidator`, `LocalStorageProvider`):** Rewrote `SafeMimeTypeValidator` to scan the entire upload stream in overlapped 64 KB chunks (`512`-byte overlap), validate explicit `RIFF....WEBP` headers, block null bytes (`0x00`) in `text/*` uploads, and block extension fallback guessing for `SIGNATURE_VERIFIED_MIMES`. `LocalStorageProvider` now defaults `base_path` and `url_prefix` to `settings.STORAGE_PATH` and `settings.STORAGE_URL_PREFIX`, executes validators off the event loop via `anyio.to_thread.run_sync`, and is lazily imported from `zcore.storage`.
+    * **Redis-Authoritative `BaseCache`:** `BaseCache.get()` now falls back to `_local_cache` only when Redis is unconfigured or errors (preventing stale local entries from masking authoritative Redis misses), deletes local copies on Redis `set()`, treats `ttl <= 0` as deletion, and binds `_eviction_task` to the active event loop under `_eviction_lock`.
+    * **Ring-Buffer `StreamManager` & Bodyless HTTP Responses:** Added configurable `channel_prefix` (default `"stream:user"`) to `StreamManager` and replaced queue removal on `QueueFull` with drop-oldest ring-buffer eviction (`queue.get_nowait()`). `http_exception_handler` now returns an empty bodyless `Response` for `204` and `304`, and `MAIN_PY_TEMPLATE` wraps `RequestLogMiddleware` inside `ScopedDependencyMiddleware`.
+
+    #### 7. 🧪 `TestDatabaseSandbox`, CLI Improvements & Dynamic Versioning
+    * **Isolated Test Database (`TestDatabaseSandbox`, `setup_test_database`):** `ZTestClient(use_db=True, engine=None)` now automatically switches `db_manager` to `DATABASE_TEST_URL` (or explicit `db_url`), guards against touching `DATABASE_URL` unless `allow_non_test_db=True`, and protects the test engine from premature `AppLifespan` disposal. `setup_test_database()` adds `auto_create_default_partitions=True` (for PostgreSQL partitioned tables), `post_create_ddl`, and `allow_non_test_db`.
+    * **Testing Sandboxes (`ContainerSandbox`, `UserContext`):** `ContainerSandbox` now snapshots and restores `_dependency_signature_cache`, and `UserContext` activates whenever `extra_context` is supplied even when `user_id=None`.
+    * **CLI & Packaging (`zc genenv`, `zc run`, `__version__`):** `zc genenv` emits nested `BaseModel` and `None` fields as commented placeholders (e.g., `# DATABASE=`), `zc run` forwards `ENV_FILE` to the Uvicorn child process, `SCHEMA_TEMPLATE` derives `{ModelName}Update` directly from `Zchema`, `pyjwt[crypto]` is used for asymmetric JWT extras, and `__version__` resolves dynamically via `importlib.metadata.version` with a `"0.1.0-rc.4"` fallback.
+
+    ---
+
+    ### ⚠️ Breaking Changes & Migration Guide
+
+    <Tabs items={['1. Service Hooks & get_by_pk', '2. Sequential EventDispatcher', '3. TestDatabaseSandbox Isolation', '4. Pagination Size & Composite Cursor']}>
+      <Tab value="1. Service Hooks & get_by_pk">
+        With `auto_resolve_target = True` on `WriteServiceMixin`, `pre_update`, `pre_delete`, and `pre_restore` now receive the resolved `Model` instance as `target` by default rather than a raw ID, and primary-key lookups are standardized on `get_by_pk` / `exist_by_pk` (with `Sequence[Any]` for batch IDs).
+
+        ```python
+        # Before (v0.1.0-rc.3)
+        async def pre_delete(self, id: Any, force: bool = False) -> None:
+            record = await self.get(id=id)
+            ...
+
+        # After (v0.1.0-rc.4) — target is auto-resolved to the Model instance
+        async def pre_delete(self, target: Task, force: bool = False) -> None:
+            # target is already the fetched Task instance (unless auto_resolve_target = False)
+            ...
+        ```
+      </Tab>
+
+      <Tab value="2. Sequential EventDispatcher">
+        `EventDispatcher` now executes handlers sequentially by default (`concurrent_dispatch=False`) to safeguard shared scoped `AsyncSession` instances. If your handlers are independent and require concurrent execution via `asyncio.gather`, enable it explicitly.
+
+        ```python
+        # Enable concurrent dispatch globally on the dispatcher
+        dispatcher = EventDispatcher(concurrent_dispatch=True)
+
+        # Or enable per dispatch call
+        await dispatcher.dispatch("order.completed", payload, concurrent=True)
+        ```
+      </Tab>
+
+      <Tab value="3. TestDatabaseSandbox Isolation">
+        `ZTestClient` and `setup_test_database()` now switch `db_manager` to `DATABASE_TEST_URL` and refuse to run against your primary `DATABASE_URL` unless `allow_non_test_db=True` or a custom `engine`/`db_url` is passed. Ensure `setup_test_database()` is invoked before tests run against the isolated test database.
+
+        ```python
+        # conftest.py
+        import pytest
+        from zcore.testing import setup_test_database
+
+        @pytest.fixture(scope="session", autouse=True)
+        def prepare_test_db():
+            setup_test_database(drop_first=True)
+        ```
+      </Tab>
+
+      <Tab value="4. Pagination Size & Composite Cursor">
+        `PageNumberParams`, `CursorParams`, and `SearchRequest` no longer clamp `size` inside Pydantic validators; defaulting and upper-bound clamping are applied during execution in `paginate()`, `SearchEngine.build_query()`, and `BaseRouter`. In addition, `repo.cursor_field` now returns `None` on composite primary key models instead of raising `AttributeError`.
+
+        ```python
+        # Before (v0.1.0-rc.3) — size was clamped inside CursorParams(...)
+        params = CursorParams(size=500)
+        assert params.size == 100
+
+        # After (v0.1.0-rc.4) — size is clamped during pagination execution
+        result = await paginator.paginate(session, query, CursorParams(size=500), model=Task)
+        assert result.meta["size"] == 100
+        ```
+      </Tab>
+    </Tabs>
+  </Accordion>
+
+  <Accordion id="v0.1.0-rc.3" title="v0.1.0-rc.3 — October 20, 2026 🚀">
     Welcome to **v0.1.0-rc.3 (Release Candidate 3)** of the ZCore Framework! 🚀
 
     As we continue advancing through the release candidate evaluation cycle toward the official **v1.0.0 Stable GA**, `v0.1.0-rc.3` delivers significant architectural hardening, strict fail-fast lifecycle enforcement, enterprise database optimizations, and concurrency safety guarantees across the entire framework.

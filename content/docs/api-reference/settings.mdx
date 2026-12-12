@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     )
 ```
 
+At instantiation time, `Settings.__init__` also reads `os.getenv("ENV_FILE")` dynamically (whenever `_env_file` is not explicitly passed), allowing runtime overrides such as `zc run --env-file`.
+
 ---
 
 ## Core Configuration Attributes
@@ -95,6 +97,16 @@ class Settings(BaseSettings):
       default: '"zcore-insecure-fallback-secret-key-must-be-changed"',
       description: 'Cryptographic secret key used for signing JWTs and hashes. Must be changed in production.',
     },
+    JWT_PRIVATE_KEY: {
+      type: 'str | None',
+      default: 'None',
+      description: 'Optional asymmetric private signing key (e.g., PEM key for RS256) used to sign JWTs.',
+    },
+    JWT_PUBLIC_KEY: {
+      type: 'str | None',
+      default: 'None',
+      description: 'Optional asymmetric public verification key (e.g., PEM key for RS256) used to verify JWTs.',
+    },
     ALGORITHM: {
       type: 'str',
       default: '"HS256"',
@@ -114,6 +126,21 @@ class Settings(BaseSettings):
       type: 'int',
       default: '300',
       description: 'Expiration duration in seconds for cached user authentication sessions.',
+    },
+    ARGON2_MEMORY_COST: {
+      type: 'int',
+      default: '65536',
+      description: 'Memory allocation cost in KiB for Argon2id password hashing (64 MB default).',
+    },
+    ARGON2_TIME_COST: {
+      type: 'int',
+      default: '3',
+      description: 'Number of hashing iterations for Argon2id password hashing.',
+    },
+    ARGON2_PARALLELISM: {
+      type: 'int',
+      default: '4',
+      description: 'Degree of parallelism (threads) for Argon2id password hashing.',
     },
     PAGINATION_DEFAULT_SIZE: {
       type: 'int',
@@ -351,7 +378,7 @@ from zcore import settings
 ```
 
 <Callout type="info" emoji="⚙️">
-  **Lazy Resolution Architecture:** When you import `settings`, you are importing a dynamic `SettingsProxy` object. Configuration lookups are resolved against the active registered `Settings` singleton **only when an attribute is accessed**. This eliminates circular import errors and prevents premature database pool instantiation during module loading.
+  **Lazy Resolution Architecture:** When you import `settings`, you are importing a dynamic `SettingsProxy` object. Attribute reads (`__getattr__`), assignments (`__setattr__`), deletions (`__delattr__`), introspection (`__dir__`), and `__dict__` access are forwarded to the active registered `Settings` singleton **only when accessed**. This eliminates circular import errors and prevents premature database pool instantiation during module loading.
 </Callout>
 
 ---

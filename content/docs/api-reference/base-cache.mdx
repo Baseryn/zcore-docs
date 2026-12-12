@@ -69,7 +69,7 @@ class BaseCache(Generic[T]):
 
 ### `get`
 
-Retrieves and deserializes a cache record by its key. Looks up records from Redis first, falling back to the local memory store on connection errors or missing pools.
+Retrieves and deserializes a cache record by its key. Queries Redis when available and only falls back to the local memory store (`_local_cache`) when Redis is unconfigured or encounters a connection failure—so an authoritative Redis miss (`None`) does not fall back to stale local entries.
 
 ```python
 async def get(
@@ -103,7 +103,7 @@ async def get(
 
 ### `set`
 
-Serializes and persists a key-value record with a Time-To-Live (TTL). Stores in Redis if available, falling back to the thread-safe local memory buffer on network failures.
+Serializes and persists a key-value record with a Time-To-Live (TTL). Values with `ttl <= 0` delete the key instead. When Redis is available and succeeds, stores the record in Redis and deletes any stale copy in `_local_cache`, falling back to the local memory buffer only when Redis is unconfigured or fails.
 
 ```python
 async def set(self, key: str, value: T, ttl: int | None = None) -> None: ...
@@ -122,14 +122,14 @@ async def set(self, key: str, value: T, ttl: int | None = None) -> None: ...
     ttl: {
       type: 'int | None',
       default: 'self.default_ttl (3600)',
-      description: 'Maximum cache lifespan in seconds. If omitted, falls back to the instance default_ttl.',
+      description: 'Maximum cache lifespan in seconds (values <= 0 delete the key). If omitted, falls back to the instance default_ttl.',
     }
   }}
 />
 
 ### `delete`
 
-Evicts a record from both distributed Redis and local memory fallback caches.
+Evicts a record from both distributed Redis (when configured) and the local in-memory fallback cache (`_local_cache`).
 
 ```python
 async def delete(self, key: str) -> None: ...

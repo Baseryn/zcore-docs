@@ -53,6 +53,7 @@ File uploads are high-risk entry points. ZCore's `LocalStorageProvider` defends 
 
     ```python
     # routers.py
+    from typing import Annotated
     from fastapi import APIRouter, UploadFile, File
     from zcore import Inject
     from zcore.storage import StorageProvider
@@ -61,8 +62,8 @@ File uploads are high-risk entry points. ZCore's `LocalStorageProvider` defends 
 
     @router.post("/avatar")
     async def upload_avatar(
-        file: UploadFile = File(...),
-        storage: Inject[StorageProvider] = None
+        file: Annotated[UploadFile, File()],
+        storage: Inject[StorageProvider]
     ):
         # Saves to ./storage/uploads/avatars/ with collision-free UUID filename
         # Returns normalized web URL: "/storage/avatars/a3b8...png"
@@ -95,7 +96,7 @@ File uploads are high-risk entry points. ZCore's `LocalStorageProvider` defends 
 
 <Callout type="info" emoji="🛡️">
   **Triple-Layer Security Architecture:**
-  * **Magic Bytes & Script Inspection:** Reads the initial 8192 header bytes against known binary signatures and scans against PHP execution tags (`<?php`), HTML scripts (`<script`), event handlers (`onerror=`), Unix shebangs (`#!/`), and Windows PE headers (`MZ`).
-  * **Path Traversal Defense:** `upload()`, `upload_stream()`, and `delete()` resolve system paths strictly and assert `.is_relative_to(base)`. Any directory breakout attempt (e.g., `../../etc/passwd`) is safely blocked.
+  * **Full-Stream Magic Bytes & Script Inspection:** `SafeMimeTypeValidator` checks leading binary signatures (including `RIFF....WEBP`), scans the entire file stream in overlapped 64 KB chunks (`512`-byte overlap) for PHP execution tags (`<?php`), HTML/XSS injections (`<script`, `onerror=`), Unix shebangs (`#!/`), and ELF/Windows PE headers (`\x7fELF`, `MZ`), and blocks null bytes in `text/*` files. `LocalStorageProvider` runs these validators off the event loop via `anyio.to_thread.run_sync`.
+  * **Path Traversal Defense & Sandbox Defaults:** `LocalStorageProvider` falls back to `settings.STORAGE_PATH` and `settings.STORAGE_URL_PREFIX` when `base_path` or `url_prefix` are omitted, while `upload()`, `upload_stream()`, and `delete()` resolve system paths strictly and assert `.is_relative_to(base)` to block breakout attempts (e.g., `../../etc/passwd`).
   * **Collision-Free Naming:** Uploaded files are automatically renamed with high-entropy randomized UUIDs (`uuid4().hex + ext`) to prevent filesystem overwrites and preserve privacy.
 </Callout>

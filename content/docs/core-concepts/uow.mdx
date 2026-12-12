@@ -30,7 +30,7 @@ If any exception is raised inside the `async with` block, `UnitOfWork` catches t
     Buffer --> Depth{Outermost Root Scope?}
     Depth -- No: depth > 1 --> Flush[session.flush: Sync DB Constraints]
     Depth -- Yes: depth == 0 --> Commit{Physical DB Commit Succeeds?}
-    Commit -- Yes --> Dispatch[Dispatch Pending Events Concurrently]
+    Commit -- Yes --> Dispatch[Dispatch Pending Events Sequentially by Default]
     Commit -- No / Exception --> Rollback[session.rollback & Purge Events]"/>
 
 ---
@@ -44,8 +44,8 @@ ZCore solves this with **Depth-Aware Re-entrancy**:
 1. **Depth Counter (`uow_depth`):** `UnitOfWork.__aenter__` increments `session.info["uow_depth"]`.
 2. **Nested Flushes:** When an inner scope (`depth > 1`) exits, `uow.commit()` executes `await session.flush()` instead of a physical commit. This assigns database-generated IDs, validates foreign key constraints, and synchronizes session state without ending the physical database transaction.
 3. **Shared Event Buffer (`uow_events`):** Domain events registered at any nesting depth are buffered in a shared list at `session.info["uow_events"]`.
-4. **Root Commit & Atomic Dispatch:** Only when the outermost context manager (`depth == 0`) concludes does ZCore execute the physical database commit and dispatch all accumulated domain events concurrently via `EventDispatcher`.
-5. **Chain Rollback:** If an exception is raised at *any* depth, the active depth resets to `0`, `uow_managed` is cleared, all pending events are discarded, and the entire multi-service transaction is rolled back immediately.
+4. **Root Commit & Atomic Dispatch:** Only when the outermost context manager (`depth == 0`) concludes does ZCore execute the physical database commit and dispatch all accumulated domain events sequentially (by default) via `EventDispatcher`.
+5. **Savepoint Rollback Isolation:** Nested scopes (`depth > 1`) open a database savepoint (`await session.begin_nested()`) paired with an event checkpoint on `uow_events`. An exception or explicit `await uow.rollback()` inside an inner scope rolls back only that savepoint and discards only the events registered in that scope, preserving the outer transaction and its earlier buffered events if the error is caught by the outer scope. The full physical transaction is rolled back (`uow_depth` reset to `0`, `uow_managed` cleared, and all pending events discarded) only when an error or rollback reaches the root scope (`depth == 1`).
 
 ---
 

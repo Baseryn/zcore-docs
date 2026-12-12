@@ -192,7 +192,7 @@ When an action in one module requires side-effects or safety checks across other
 ```python
 # 1. Dispatch event in upstream service
 class ContactService(BaseService[Contacts]):
-    async def pre_delete(self, target: Contacts | Any) -> None:
+    async def pre_delete(self, target: Contacts | Any, force: bool = False) -> None:
         contact = target if isinstance(target, Contacts) else await self.get(id=target)
         await self.dispatcher.dispatch(
             "crm.before_contact_delete",

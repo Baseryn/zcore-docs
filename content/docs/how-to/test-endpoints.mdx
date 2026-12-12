@@ -13,7 +13,7 @@ Testing layered architectures often requires mocking database connections, overr
   <Step>
     ### 1. Initializing Test Database Schemas
 
-    Before executing your test suite, use `setup_test_database` in your `conftest.py` to ensure test tables are created cleanly across synchronous or asynchronous test runners:
+    Before executing your test suite, use `setup_test_database` in your `conftest.py` to ensure test tables are created cleanly on `DATABASE_TEST_URL` across synchronous or asynchronous test runners. It also supports `auto_create_default_partitions=True` (creating fallback partitions for PostgreSQL partitioned tables) and `post_create_ddl` (running custom SQL statements or sync/async DDL callbacks right after `create_all`):
 
     ```python
     # conftest.py
@@ -22,7 +22,11 @@ Testing layered architectures often requires mocking database connections, overr
 
     @pytest.fixture(scope="session", autouse=True)
     def initialize_test_db():
-        setup_test_database(drop_first=True)
+        setup_test_database(
+            drop_first=True,
+            auto_create_default_partitions=True,
+            # post_create_ddl="CREATE EXTENSION IF NOT EXISTS pg_trgm;",
+        )
     ```
   </Step>
 
@@ -41,7 +45,7 @@ Testing layered architectures often requires mocking database connections, overr
     async def test_create_and_get_tasks():
         async with ZTestClient(app=app) as client:
             # 1. Create a task
-            create_res = await client.post("/tasks", json={"title": "Test Task"})
+            create_res = await client.post("/tasks/", json={"title": "Test Task"})
             assert create_res.status_code == 201
             task_id = create_res.json()["data"]["id"]
 
@@ -96,7 +100,7 @@ Testing layered architectures often requires mocking database connections, overr
         @pytest.mark.asyncio
         async def test_suite_operation(self):
             async with self.run() as client:
-                res = await client.get("/tasks")
+                res = await client.get("/tasks/")
                 assert res.status_code == 200
     ```
   </Step>
@@ -104,6 +108,7 @@ Testing layered architectures often requires mocking database connections, overr
 
 <Callout type="info" emoji="🧪">
   **Behind the Scenes Orchestration:**
+  * **Test Database Sandboxing:** When `use_db=True` and no custom `engine` is provided, `TestDatabaseSandbox` automatically switches `db_manager` to `DATABASE_TEST_URL` (or an explicit `db_url`) and guards against accidentally running tests on your primary `DATABASE_URL` unless `allow_non_test_db=True` is set.
   * **Database Savepoints:** Connects to the engine, opens a transaction with `create_savepoint`, and binds it to `db_manager.session`. It rolls back instantly on exit without dropping or truncating tables.
   * **IoC Container Sandboxing:** Backs up singletons, scoped instances, and factories before each test, completely preventing test pollution.
   * **Event Dispatcher Sandboxing:** Automatically snapshots and restores registered event subscribers so test-specific event listeners never leak across test cases.

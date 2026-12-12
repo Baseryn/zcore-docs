@@ -29,7 +29,8 @@ ZCore's `SearchEngine` translates nested JSON payloads into secure, optimized SQ
     | `is_null` | Check for `NULL` | `true` or `null` (is null), `false` (is not null) |
     | `is_not_null` | Check for `NOT NULL` | `true` or `null` (is not null), `false` (is null) |
     | `and` / `or` | Logical conjunction / disjunction | Array of sub-filters in `items` |
-    | `not` | Logical negation | Array of sub-filters in `items` or a single `field` |
+    | `not` | Logical negation | Array of sub-filters in `items`, a single `field`, or composite `fields` |
+    | Composite Tuple (`fields`) | Multi-column tuple comparison using `fields: ["col1", "col2"]` with `in`, `not_in`, `eq`, `ne`, or `not` | `{"fields": ["tenant_id", "id"], "op": "in", "value": [["t1", 1], ["t2", 2]]}` |
   </Step>
 
   <Step>
@@ -87,10 +88,10 @@ ZCore's `SearchEngine` translates nested JSON payloads into secure, optimized SQ
 
     1. **Search Depth Limit:** Resolved first from the model attribute `__max_search_depth__`, falling back to `settings.SEARCH_MAX_DEPTH` (default: **3**).
     2. **Pagination Bounds:** The `size` parameter in `SearchRequest` is automatically bounded between `1` and `settings.PAGINATION_MAX_SIZE` (default: **100**), with a fallback to `settings.PAGINATION_DEFAULT_SIZE` (default: **20**).
-    3. **Dynamic Keyset Cursor Synchronization:** When a `cursor` is provided, `SearchEngine` coordinates directly with `CursorPagination`. It propagates the primary sort criterion from `SearchRequest.sort` into the keyset engine, applying compound boundary evaluation:
+    3. **Dynamic Keyset Cursor Synchronization:** When a `cursor` is provided, `SearchEngine` coordinates directly with `CursorPagination`. It preserves multi-column `SearchRequest.sort` criteria and supports both single and composite primary keys (`pks`) as tie-breakers, applying compound boundary evaluation:
        * **Descending (`DESC`):** `(col < val) OR (col == val AND pk < last_pk)`
        * **Ascending (`ASC`):** `(col > val) OR (col == val AND pk > last_pk)`
-       This completely eliminates table offset scan penalties while guaranteeing drift-free pagination across custom non-PK columns (including full date/timestamp coercion without PostgreSQL driver mismatches).
+       This completely eliminates table offset scan penalties while guaranteeing drift-free pagination across custom non-PK columns, multi-column sorts, and composite primary keys (including full date/timestamp coercion without PostgreSQL driver mismatches).
 
     To allow deeper relation eager-loading or deeply nested filter structures on a specific model:
 
@@ -108,7 +109,7 @@ ZCore's `SearchEngine` translates nested JSON payloads into secure, optimized SQ
 
 <Callout type="info" emoji="🛡️">
   **Built-In Security & Safeguards:**
-  * **Context Shielding:** If the active user has a restricted field in `ctx.restricted_fields` (e.g. `tasks.assignee.email`), any attempt to filter, sort, or include that field immediately raises a `ForbiddenError`.
+  * **Context Shielding:** If the active user has a restricted field or intermediate relation path in `ctx.restricted_fields` (e.g. `tasks.assignee.email` or an intermediate relation such as `post.profile`), any attempt to filter, sort, include, or traverse through that restricted path immediately raises a `ForbiddenError`.
   * **SQL Injection & Wildcard Protection:** Wildcard characters like `%` and `_` inside `ilike`, `contains`, `startswith`, `endswith`, and their `not_*` counterparts are automatically escaped.
   * **Non-String Column Casting:** Text operators applied to non-string columns (such as numbers or UUIDs) are automatically cast to `String` under the hood.
   * **DoS Defense (Max Depth & Size Clamping):** Filter nesting and relation joins (`include`) are strictly bounded by `__max_search_depth__` / `SEARCH_MAX_DEPTH`. Requested page sizes are automatically clamped to `PAGINATION_MAX_SIZE`.
