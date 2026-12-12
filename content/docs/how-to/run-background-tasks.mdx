@@ -30,6 +30,14 @@ In standard FastAPI applications, running background tasks that access database 
         await service.recalculate_metrics(task_id)
     ```
 
+    You can also configure scope behavior and seed custom `ZContext` values directly through decorator parameters:
+
+    ```python
+    @background_task(inherit_context=False, source="cron")
+    async def run_scheduled_cleanup(service: TaskService):
+        await service.cleanup_expired()
+    ```
+
     <Callout type="info" emoji="💡">
       **Both Sync & Async Supported:** If your task is synchronous (`def`), `@background_task` automatically runs it in a non-blocking worker thread using `anyio.to_thread.run_sync`.
     </Callout>
@@ -81,7 +89,7 @@ In standard FastAPI applications, running background tasks that access database 
 
 <Callout type="warn" emoji="🔒">
   **Context Inheritance & Session Safety:**
-  * By default, `inherit_context=True` clones the active user context (`user_id`, `scopes`, etc.) into the background task, allowing role-based operations and audit trails to persist even after the HTTP connection has closed.
+  * By default, `inherit_context=True` clones the active user context (`user_id`, `scopes`, etc.) into the background task, allowing role-based operations and audit trails to persist even after the HTTP connection has closed. You can disable inheritance or inject custom context keys via `@background_task(inherit_context=False, source="cron")` or `background_scope(...)`.
   * Do not pass active HTTP request sessions (`AsyncSession`) as arguments to background tasks. `@background_task` automatically detects this and logs a warning, encouraging you to let the decorator provision a dedicated, isolated session safely.
 </Callout>
 

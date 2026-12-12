@@ -106,7 +106,7 @@ When writing integration tests, generating, signing, and refreshing JWT tokens i
             assert res.status_code == 200
     ```
 
-    To test public or guest-facing endpoints, simply omit `user_id` (or pass `user_id=None`). This exercises unauthenticated execution paths and validates optional authentication stubs (`get_optional_user_stub`).
+    To test public or guest-facing endpoints, simply omit `user_id` (or pass `user_id=None`). This exercises unauthenticated execution paths and validates optional authentication stubs (`get_optional_user_stub`). You can still pass `extra_context` with `user_id=None`—it is seeded into `ZContext` and preserved across `RequestLogMiddleware` request scopes.
   </Step>
 </Steps>
 
@@ -115,4 +115,6 @@ When writing integration tests, generating, signing, and refreshing JWT tokens i
   When `user_id` is supplied, `ZTestClient` simultaneously:
   1. Overrides `get_current_user_stub` and `get_optional_user_stub` (along with any custom `user_dependency` targets) with an authentic Pydantic model (if `user_model` is provided) or a compliant mock object conforming to `UserProtocol`.
   2. Binds `user_id`, `scopes`, and `extra_context` directly to the request-scoped `ZContext` (`ctx`).
+
+  Even when `user_id=None` (guest testing), any `extra_context` values are seeded as the ambient `ZContext` baseline and automatically preserved across `RequestLogMiddleware` request lifecycles.
 </Callout>

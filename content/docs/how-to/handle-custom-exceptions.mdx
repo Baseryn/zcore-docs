@@ -131,7 +131,7 @@ ZCore eliminates inconsistent error payloads across endpoints. Raising any `AppE
 |---|---|---|
 | **`AppException`** | `exc.status_code` | Extracts custom message and context payload into `meta.payload`. |
 | **`RequestValidationError`** | `422` | Converts Pydantic error tuples into clean dot-separated paths (e.g. `body.items.0.title`) and returns sanitized error summaries. |
-| **`StarletteHTTPException`** | `exc.status_code` | Preserves custom HTTP headers and maps the detail message. |
+| **`StarletteHTTPException`** | `exc.status_code` | Preserves custom HTTP headers and maps the detail message (returns an empty bodyless `Response` for status codes `204` and `304`). |
 | **`ResponseValidationError`** | `500` | Catches internal endpoint output schema mismatches. |
 | **`Exception` (Catch-all)** | `500` | Catches any uncaught runtime errors to prevent server crashes. |
 

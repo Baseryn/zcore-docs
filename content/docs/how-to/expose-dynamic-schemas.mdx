@@ -33,6 +33,9 @@ Frontend developers and low-code form generators (like Retool, Appsmith, or JSON
         # Optional: Customize sub-path (Default is "/_schema")
         # schema_path = "/_schema"
 
+        # Optional: Omit restricted_fields from response metadata (Default is True)
+        # expose_restricted_meta = False
+
         # Optional: Disable schema endpoint if not needed
         # exclude = {RouteKey.SCHEMA}
 
@@ -97,4 +100,5 @@ Frontend developers and low-code form generators (like Retool, Appsmith, or JSON
   * `?action=lookup`: Resolves and returns the relational projection schema (`lookup_schema`).
   * Omitted `action`: Returns an object containing all defined schemas keyed by action name (`{"create": {...}, "update": {...}, ...}`).
   * Non-existent action: Triggers an immediate `400 ValidationError`.
+  * **Resource-Scoped Metadata:** `meta.restricted_fields` is automatically filtered to include only restrictions relevant to the current router's resource, and can be omitted entirely by setting `expose_restricted_meta = False` on the router.
 </Callout>

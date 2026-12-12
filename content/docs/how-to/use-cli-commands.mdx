@@ -36,7 +36,7 @@ The `zc` CLI tool accelerates your entire development lifecycle — from interac
     ```
 
     ```text
-    ⚡ ZCore Framework v0.1.0-rc.3 • Modern Modular Monolith
+    ⚡ ZCore Framework v0.1.0-rc.4 • Modern Modular Monolith
        FastAPI • SQLAlchemy 2.0 • Pydantic V2
 
       Context: Active Project (core_api)
@@ -102,7 +102,7 @@ The `zc` CLI tool accelerates your entire development lifecycle — from interac
     zc startapp order_management -y
 
     # Scaffold without boilerplate templates
-    zc startapp order_management --no-template
+    zc startapp order_management --no-template -y
     ```
 
     #### Generated Domain Module:
@@ -149,7 +149,7 @@ The `zc` CLI tool accelerates your entire development lifecycle — from interac
 
     <Callout type="info" emoji="⚙️">
       **Cascading Precedence:**
-      `zc run` checks `.env` for keys like `APP_MODULE`, `UVICORN_APP`, `HOST`, `PORT`, `RELOAD`, `WORKERS`, and `LOG_LEVEL`. Explicit CLI arguments take highest priority, followed by `.env` variables, falling back to safe defaults (`127.0.0.1:8000`).
+      `zc run` checks `.env` for keys like `APP_MODULE`, `UVICORN_APP`, `HOST`, `PORT`, `RELOAD`, `WORKERS`, and `LOG_LEVEL`. Explicit CLI arguments take highest priority, followed by `.env` variables, falling back to safe defaults (`127.0.0.1:8000`). When `--env-file` (or `ENV_FILE`) is specified, `ENV_FILE` is automatically forwarded to the Uvicorn child process so `Settings` loads the same environment file.
     </Callout>
   </Step>
 
@@ -166,7 +166,7 @@ The `zc` CLI tool accelerates your entire development lifecycle — from interac
     ```bash
     zc genenv -o .env.example -f
     ```
-    Introspects your registered `Settings` class (including all custom subclassed fields and defaults) and writes a synchronized `.env.example` template.
+    Introspects your registered `Settings` class (including all custom subclassed fields and defaults) and writes a synchronized `.env.example` template, automatically writing nested `BaseModel` and `None` fields as commented placeholders (e.g., `# DATABASE=`).
   </Step>
 </Steps>
 
