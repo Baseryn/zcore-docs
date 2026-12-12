@@ -176,7 +176,7 @@ with ctx.scope(user_id=SYSTEM_UUID, tenant_id="system"):
 
 ### `initialize`
 
-Resets the context store to an empty state for the current async task scope. Returns a `contextvars.Token` used for restoring previous state.
+Resets the context store to an empty dictionary—or copies the active ambient baseline if registered via `seed_ambient()`—for the current async task scope. Returns a `contextvars.Token` used for restoring previous state.
 
 ```python
 token: Token[dict[str, Any]] = ctx.initialize()
@@ -189,3 +189,41 @@ Restores the context store to the state corresponding to the provided token.
 ```python
 ctx.reset(token)
 ```
+
+### `seed_ambient`
+
+Registers an ambient context baseline dictionary (`_ambient_context_store`) preserved across `ctx.initialize()` calls (e.g., when `RequestLogMiddleware` initializes a request scope during tests).
+
+```python
+ambient_token: Token[dict[str, Any] | None] = ZContext.seed_ambient({"tenant_id": "acme"})
+```
+
+<TypeTable
+  type={{
+    store: {
+      type: 'dict[str, Any]',
+      description: 'Baseline key-value pairs copied whenever initialize() starts a new request scope.',
+    },
+    returns: {
+      type: 'Token[dict[str, Any] | None]',
+      description: 'A contextvars Token used to restore the previous ambient baseline via reset_ambient().',
+    }
+  }}
+/>
+
+### `reset_ambient`
+
+Restores the ambient context baseline store to the state corresponding to the provided token.
+
+```python
+ZContext.reset_ambient(ambient_token)
+```
+
+<TypeTable
+  type={{
+    token: {
+      type: 'Token[dict[str, Any] | None]',
+      description: 'A valid token returned by a previous seed_ambient() call.',
+    }
+  }}
+/>

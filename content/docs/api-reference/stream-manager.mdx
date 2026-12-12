@@ -15,7 +15,7 @@ import { Callout } from 'fumadocs-ui/components/callout';
 from zcore.web import StreamManager
 
 class StreamManager:
-    def __init__(self) -> None:
+    def __init__(self, channel_prefix: str = "stream:user") -> None:
         ...
 ```
 
@@ -49,6 +49,11 @@ def init_stream_redis(client: Any) -> None: ...
 
 <TypeTable
   type={{
+    channel_prefix: {
+      type: 'str',
+      default: '"stream:user"',
+      description: 'Channel namespace prefix applied to Redis PubSub user stream subscriptions.',
+    },
     redis_client: {
       type: 'Any | None',
       description: 'The active shared streaming Redis client, or None if uninitialized.',
@@ -186,5 +191,5 @@ async def stream_notifications(user_id: str):
 
 <Callout type="warn" emoji="🛡️">
   **Slow-Consumer Overflow Protection:**
-  If a client consumes messages too slowly and their bounded queue reaches maximum capacity (`settings.STREAM_QUEUE_MAXSIZE`, default: **100 items**), `StreamManager` catches `asyncio.QueueFull`, immediately unregisters the stalled queue, and drops it to protect host node memory from buffer bloat.
+  If a client consumes messages too slowly and their bounded queue reaches maximum capacity (`settings.STREAM_QUEUE_MAXSIZE`, default: **100 items**), `StreamManager` catches `asyncio.QueueFull`, evicts the oldest unread message (`queue.get_nowait()`), and enqueues the incoming message—preserving the active stream connection while protecting host node memory from buffer bloat.
 </Callout>
